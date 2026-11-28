@@ -997,13 +997,13 @@ function Core:startCameraLock()
 			if os.clock() < self.skipIntroHudUntil then
 				self:enableGameplayHud()
 			end
-		end
 
-		-- UI_Mainmenu re-binds this on join. Unbinding every frame keeps its
-		-- Scriptable camera tour from overriding the gameplay camera.
-		pcall(function()
-			self.services.runService:UnbindFromRenderStep("MainMenuCamera")
-		end)
+			-- UI_Mainmenu re-binds this on join. Unbinding every frame keeps
+			-- its Scriptable camera tour from overriding the gameplay camera.
+			pcall(function()
+				self.services.runService:UnbindFromRenderStep("MainMenuCamera")
+			end)
+		end
 
 		local camera = self.services.workspace.CurrentCamera
 		if not camera then
