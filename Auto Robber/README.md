@@ -29,14 +29,26 @@ Below the stats panel, a player list shows every player in the server. Each
 name is colored with that player's team color; players without a team appear
 gray. The list updates automatically as players join, leave, or change teams.
 
-## Camera and team switching
+## Camera, loadscreen, and team switching
 
-The camera is locked to your character's humanoid every frame, so the game's
-loading and team-selection screens cannot pull it away. Criminals can no longer
-be selected directly, so the script switches to `Prisoners` when it needs a
-fresh respawn. It then teleports straight to the heist; committing the robbery
-promotes the character back to Criminals. A living character is sent to the
-heist without any extra respawn.
+The join loadscreen (`PlayerGui.LoadingGUI`) and the team-selection menu
+(`PlayerGui.SpawnGUI`, driven by `StarterPlayerScripts.UI.UI_Mainmenu`) are
+removed on the client as soon as the Auto Robber starts. The menu's
+`MainMenuCamera` render step is unbound every frame, the camera is locked to
+your character's humanoid, and the gameplay HUD (`MainGUI`, `MessageGUI`,
+`MarkerGUI`, `SeasonGUI`, `NewsGUI`) is re-enabled for the first
+`skipIntro.hudSeconds` seconds so the menu script cannot leave it hidden.
+The phone's team-change screen is untouched.
+
+Settings live in `Shared.settings.skipIntro`:
+
+- `enabled` (true) — remove the loadscreen/team menu and restore the HUD.
+- `hudSeconds` (15) — how long to keep re-enabling the HUD after join.
+
+Criminals can no longer be selected directly, so the script switches to
+`Prisoners` when it needs a fresh respawn. It then teleports straight to the
+heist; committing the robbery promotes the character back to Criminals. A
+living character is sent to the heist without any extra respawn.
 
 All robbery cash targets are doubled for the global VIP 2x cash bonus:
 

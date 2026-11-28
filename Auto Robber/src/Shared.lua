@@ -113,6 +113,21 @@ Shared.settings = {
 		antiAfkInterval = 60,
 	},
 
+	-- The join loadscreen and team-selection menu live in
+	-- StarterPlayerScripts.UI.UI_Mainmenu. That script keeps the gameplay HUD
+	-- disabled, binds a Scriptable "MainMenuCamera" render step and waits for
+	-- the server's LoadingGUI to fade before it lets the player press Play.
+	-- The Auto Robber removes the GUI and restores the gameplay camera/HUD so
+	-- a run starts immediately.
+	skipIntro = {
+		enabled = true,
+
+		-- How long to keep re-enabling the HUD after join (seconds). The menu
+		-- script disables MainGUI once at startup; this also covers a late
+		-- start where the menu script has not run yet.
+		hudSeconds = 15,
+	},
+
 	rejoin = {
 		delay = 0,
 		queueHandler = false,

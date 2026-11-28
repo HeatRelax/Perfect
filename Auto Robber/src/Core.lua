@@ -195,6 +195,9 @@ function Core.new(shared, performance, stats)
 	self.pingCached = nil
 	self.pingCachedAt = 0
 	self.stopped = false
+	self.skipIntroEnabled = not (shared.settings.skipIntro
+		and shared.settings.skipIntro.enabled == false)
+	self.skipIntroHudUntil = 0
 	return self
 end
 
@@ -881,6 +884,103 @@ function Core:stop()
 	self:setNoclip(false)
 end
 
+-- The join menu keeps the HUD hidden until Play is pressed. Enable the same
+-- gameplay GUIs that UI_Mainmenu:Play() enables, so the farm HUD is visible.
+function Core:enableGameplayHud()
+	local player = self.services.players.LocalPlayer
+	local playerGui = player and player:FindFirstChild("PlayerGui")
+	if not playerGui then
+		return
+	end
+
+	for _, name in ipairs({ "MainGUI", "MessageGUI", "MarkerGUI", "SeasonGUI", "NewsGUI" }) do
+		local gui = playerGui:FindFirstChild(name)
+		if gui and gui:IsA("ScreenGui") and not gui.Enabled then
+			gui.Enabled = true
+		end
+	end
+
+	local blur = self.services.lighting:FindFirstChild("Blur")
+	if blur and blur:IsA("BlurEffect") and blur.Size ~= 0 then
+		blur.Size = 0
+	end
+end
+
+-- Remove the join loadscreen and team-selection menu from this client. The
+-- server's LoadingGUI is replicated to PlayerGui, so destroying the local copy
+-- is enough to skip the fade without touching the server script. SpawnGUI is
+-- detached instead of destroyed because other UI scripts still look it up.
+function Core:clearJoinUi()
+	local player = self.services.players.LocalPlayer
+	local playerGui = player and player:FindFirstChild("PlayerGui")
+	if not playerGui then
+		return
+	end
+
+	local loading = playerGui:FindFirstChild("LoadingGUI")
+	if loading then
+		local frame = loading:FindFirstChild("LoadingFrame")
+		local background = frame and frame:FindFirstChild("Background")
+		if background then
+			-- Satisfy UI_Mainmenu's "BackgroundTransparency >= 0.05" wait
+			-- before the instance disappears.
+			pcall(function()
+				background.BackgroundTransparency = 1
+			end)
+		end
+		pcall(function()
+			loading:Destroy()
+		end)
+	end
+
+	local spawnGui = playerGui:FindFirstChild("SpawnGUI")
+	if spawnGui and spawnGui:IsA("ScreenGui") then
+		if spawnGui.Enabled then
+			spawnGui.Enabled = false
+		end
+		-- Detach it so UI_Mainmenu cannot show the menu again. Keep the
+		-- instance alive for scripts that still hold a reference to it.
+		if spawnGui.Parent then
+			spawnGui.Parent = nil
+		end
+	end
+end
+
+function Core:skipIntro()
+	if not self.skipIntroEnabled then
+		return
+	end
+
+	local player = self.shared.getPlayer()
+	local playerGui = player:WaitForChild("PlayerGui", 10)
+	if not playerGui then
+		return
+	end
+
+	self:clearJoinUi()
+	self:enableGameplayHud()
+
+	-- The menu script can disable the HUD during its startup even when it has
+	-- not been replicated yet, so keep re-enabling it for a short window. The
+	-- camera lock below applies this deadline every frame.
+	local settings = self.settings.skipIntro or {}
+	local seconds = tonumber(settings.hudSeconds) or 15
+	self.skipIntroHudUntil = os.clock() + seconds
+
+	-- The menu camera is a BindToRenderStep at Camera priority, so a plain
+	-- CameraType change is not enough; unbind it here and in the camera lock.
+	pcall(function()
+		self.services.runService:UnbindFromRenderStep("MainMenuCamera")
+	end)
+
+	pcall(function()
+		game:GetService("UserInputService").ModalEnabled = false
+	end)
+	pcall(function()
+		self.services.guiService.SelectedObject = nil
+	end)
+end
+
 function Core:startCameraLock()
 	if self.cameraConnection then
 		self.cameraConnection:Disconnect()
@@ -891,6 +991,19 @@ function Core:startCameraLock()
 		if self.stopped then
 			return
 		end
+
+		if self.skipIntroEnabled then
+			self:clearJoinUi()
+			if os.clock() < self.skipIntroHudUntil then
+				self:enableGameplayHud()
+			end
+		end
+
+		-- UI_Mainmenu re-binds this on join. Unbinding every frame keeps its
+		-- Scriptable camera tour from overriding the gameplay camera.
+		pcall(function()
+			self.services.runService:UnbindFromRenderStep("MainMenuCamera")
+		end)
 
 		local camera = self.services.workspace.CurrentCamera
 		if not camera then
@@ -1780,6 +1893,7 @@ function Core:start()
 	if self.stopped then
 		return
 	end
+	self:skipIntro()
 	self:startCameraLock()
 	self:watchForDisconnects()
 	self:waitForGame()
