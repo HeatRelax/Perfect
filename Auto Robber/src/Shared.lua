@@ -37,7 +37,6 @@ Shared.settings = {
 	movement = {
 		boxTweenSpeed = 75,
 		boxYOffset = -6,
-		firesPerBox = 1,
 		firesPerLever = 1,
 
 		-- After a teleport, re-apply the target CFrame on RunService.Stepped
@@ -45,21 +44,16 @@ Shared.settings = {
 		-- character off the destination.
 		teleportLockTime = 0.6,
 
-		-- Jewelry farms with continuous movement instead of stopping at every
-		-- box. Every live box is fired once per volley; the server only accepts
-		-- hits for boxes near the player, so travelling through the store keeps
-		-- the nearest cluster breaking while the next one comes into range.
-		jewelrySpeed = 50,
-		jewelryMinSpeed = 12,
-		jewelrySlowRadius = 8,
+		-- Jewelry teleports between the three box clusters and fires every
+		-- live box from each one. The server only accepts hits for boxes near
+		-- the player, so the stations cover the whole store.
+		jewelryPasses = 3,
 		jewelryVolleyInterval = 0.1,
+		jewelryStationWait = 0.2,
 
-		-- Jewelry farms a few studs below the store floor. A transparent,
-		-- client-only slab under the boxes stops gravity from pulling the
-		-- character out of event range between pivot steps.
-		jewelryPlatform = true,
-		jewelryPlatformMargin = 30,
-		jewelryPlatformThickness = 2,
+		-- After this many full station cycles with no bag growth, sweep each
+		-- box individually from below to catch anything the stations missed.
+		jewelryDeepSweepAfter = 2,
 	},
 
 	miniHeists = {

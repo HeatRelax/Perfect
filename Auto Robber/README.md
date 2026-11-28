@@ -82,11 +82,11 @@ just a different heist's stale bag, so the baseline moves instead. This is
 what stops a leftover `$12,000` Club bag from instantly completing Casino or
 Bank as `+$8,000 (0s)`.
 Jewelry keeps farming through empty periods: when every box is broken, the
-script waits at the farm height and rescans until the store restocks, then
-continues firing. It only collects once the bag reaches the full target (or
-the Jewelry farm cap is hit), so the `Robbery Success!` label no longer ends a
-round early. The event log reports `Jewelry: boxes empty, waiting for restock`
-and `Jewelry: boxes restocked, resuming` when that happens.
+script keeps scanning until the store restocks, then continues firing. It only
+collects once the bag reaches the full target (or the Jewelry farm cap is
+hit), so the `Robbery Success!` label no longer ends a round early. The event
+log reports `Jewelry: boxes empty, waiting for restock` and
+`Jewelry: boxes restocked, resuming` when that happens.
 
 The doubled targets stay in place so the script immediately takes advantage
 of the 2x bonus if the game re-enables it. While 2x is off, every round caps at
@@ -190,7 +190,7 @@ updated yet; the bag growth measured during the heist is the fallback.
 
 The same live wait is used before each mini-heist fire. The Jewelry vent is
 fully event-driven: `workspace.JewelryStore.JewelryVent.Vent.Break` is watched
-before the trigger fires, and the farm tween/volleys start on the frame that
+before the trigger fires, and the station volleys start on the frame that
 sound plays. Character movement remains a fallback if the sound is missing,
 with `timing.ventWait` (1.5s) only as a safety cap. Other checks were
 tightened as well: the cash target polls every 50ms, guards every 50ms, Casino
@@ -198,38 +198,33 @@ levers refire every 0.5s, and Jewelry volleys every 0.1s.
 
 ## Jewelry box farm
 
-Jewelry no longer tweens to one box, waits for its health to drop, and then
-tweens to the next. The character follows a continuous nearest-neighbour tour
-of the live boxes while every live box is fired once per volley:
+Jewelry uses the three-station route: the character teleports to each counter,
+fires every live `JewelBox` three times, then moves to the next station. The
+server only accepts hits for boxes near the player, so the three stations cover
+the whole store. After the third station the route loops until the bag reaches
+the full target.
 
-- `movement.jewelryVolleyInterval` (0.1s) — time between all-box volleys.
-- `movement.jewelrySpeed` (50) — normal travel speed between boxes.
-- `movement.jewelryMinSpeed` (12) — minimum approach speed near a box.
-- `movement.jewelrySlowRadius` (8) — distance at which movement starts slowing.
+Settings live in `Shared.settings.movement`:
 
-The character farms a few studs below the store floor to stay out of sight. A
-transparent, anchored, client-only slab is created under the whole box area for
-the duration of the farm, so gravity cannot pull the character into the void and
-out of the boxes' event range. Right after the vent, the character snaps straight
-to the farming height instead of falling from the travel pivot, fall velocity is
-zeroed every frame, and a heartbeat clamp holds that height during the vent wait
-and any pause — even while noclip has collision disabled. The slab is destroyed
-when the farm ends. Settings live in `Shared.settings.movement`:
+- `jewelryPasses` (3) — volleys fired from each station.
+- `jewelryVolleyInterval` (0.1s) — time between volleys.
+- `jewelryStationWait` (0.2s) — minimum settle time after each station
+  teleport; the live ping wait is used when it is longer.
+- `jewelryDeepSweepAfter` (2) — after this many full station cycles with no bag
+  growth, sweep each live box individually from `boxYOffset` (-6) studs below
+  to catch boxes the stations missed.
 
-- `jewelryPlatform` (true) — enable the farm floor.
-- `jewelryPlatformMargin` (30) — extra studs around the box bounds.
-- `jewelryPlatformThickness` (2) — slab thickness.
+The character's position is locked through each station's settle and volleys,
+so server position correction cannot drag it out of hit range. The vent entry
+and event-driven vent wait are unchanged; the friend's direct entry CFrame is
+only used when the vent trigger/prompt is missing.
 
-When every box is broken, the farm does not stop: it keeps the character at
-the farming height, waits 0.1s per scan, and resumes the volleys as soon as
-the store restocks. The round is collected only at the full `$10000` target;
-`jewelryMaxFarmSeconds` (180s) is the safety cap.
-
-The server registers at most one hit per box per volley and only for boxes near
-the player. Firing every box means the closest cluster breaks while the
-character is already moving to the next stop; boxes outside hit range ignore
-the event harmlessly. `movement.firesPerBox` is now `1` because extra calls in
-the same volley do not stack.
+When every box is broken, the farm does not stop: it waits 0.1s per scan and
+resumes the stations as soon as the store restocks. The round is collected
+only at the full `$10000` target; `jewelryMaxFarmSeconds` (180s) is the safety
+cap. The event log reports `Jewelry: boxes empty, waiting for restock`,
+`Jewelry: boxes restocked, resuming`, and `Jewelry: stations stalled, deep
+sweep` when those paths run.
 
 ## Stats
 

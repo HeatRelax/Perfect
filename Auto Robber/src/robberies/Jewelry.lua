@@ -7,6 +7,25 @@ local Jewelry = {
 	lockWhenMissing = false,
 }
 
+-- The store's boxes cluster around three counters. The server only accepts a
+-- hit for a box near the player, so the farm teleports to each cluster and
+-- fires every live box from there. This is the same route the friend's script
+-- uses: three stations, three volleys per station.
+local STATIONS = {
+	Vector3.new(-83, 31, 823),
+	Vector3.new(-33, 30, 813),
+	Vector3.new(-134, 26, 827),
+}
+
+-- The friend's vent-entry CFrame, kept as a fallback for rounds where the vent
+-- trigger/prompt is missing. The primary entry still uses the vent event.
+local ENTRY_CFRAME = CFrame.new(
+	-81.6908951, 82.7215195, 804.913574,
+	-0.374641657, -0.927169681, 2.01761723e-05,
+	-2.01761723e-05, 2.99215317e-05, 1,
+	-0.927169681, 0.374641687, -2.99215317e-05
+)
+
 local function isBox(instance, folder)
 	if not instance or instance == folder or instance.Name == "JewelryManager" then
 		return false
@@ -22,174 +41,165 @@ local function getBoxHp(box)
 	return 1
 end
 
--- Only boxes that still have health can pay out. The store restocks broken
--- boxes after a short cooldown, so this list is rebuilt on every pass.
+-- The friend's script scans descendants for "JewelBox", which also catches
+-- boxes nested inside a model. Keep the direct-child scan as a fallback for
+-- rounds where the store renames or reparents the boxes.
 local function collectBoxes(core, folder)
 	local boxes = {}
-	for _, child in ipairs(folder:GetChildren()) do
-		if isBox(child, folder) and core:getInstancePosition(child) and getBoxHp(child) > 0 then
-			table.insert(boxes, child)
-		end
-	end
-	return boxes
-end
+	local seen = {}
+	local foundNamed = false
 
--- Broken boxes still have positions. The platform and height clamp use this
--- list so they exist even when the whole store is on restock cooldown.
-local function collectAllBoxes(core, folder)
-	local boxes = {}
-	for _, child in ipairs(folder:GetChildren()) do
-		if isBox(child, folder) and core:getInstancePosition(child) then
-			table.insert(boxes, child)
-		end
-	end
-	return boxes
-end
-
--- A nearest-neighbour tour lets the character keep moving through the store
--- without stopping at every box. The tour is rebuilt whenever the current one
--- has been visited, so boxes that survived a pass are picked up next time.
-local function buildTour(core, boxes, origin)
-	local pool = {}
-	for _, box in ipairs(boxes) do
-		local position = core:getInstancePosition(box)
-		if position then
-			table.insert(pool, { box = box, position = position })
-		end
-	end
-
-	local tour = {}
-	local position = origin
-	while #pool > 0 do
-		local bestIndex, bestDistance
-		for index, entry in ipairs(pool) do
-			local distance = (entry.position - position).Magnitude
-			if not bestDistance or distance < bestDistance then
-				bestIndex, bestDistance = index, distance
+	for _, box in ipairs(folder:GetDescendants()) do
+		if box.Name == "JewelBox" then
+			foundNamed = true
+			if not seen[box] then
+				seen[box] = true
+				if core:getInstancePosition(box) and getBoxHp(box) > 0 then
+					table.insert(boxes, box)
+				end
 			end
 		end
-		if not bestIndex then
-			break
-		end
-
-		local entry = table.remove(pool, bestIndex)
-		table.insert(tour, entry.box)
-		position = entry.position
 	end
-	return tour
+
+	if not foundNamed then
+		for _, child in ipairs(folder:GetChildren()) do
+			if isBox(child, folder) and core:getInstancePosition(child) and getBoxHp(child) > 0 then
+				table.insert(boxes, child)
+			end
+		end
+	end
+
+	return boxes
 end
 
-local PLATFORM_NAME = "MadCityAutoRobberJewelryFloor"
+-- JewelryManager may live inside JewelryBoxes or directly under JewelryStore.
+local function findRemote(store, folder)
+	local manager = folder and folder:FindFirstChild("JewelryManager")
+	if not manager and store then
+		manager = store:FindFirstChild("JewelryManager")
+	end
+	local remote = manager and manager:FindFirstChild("Event")
+	if remote and remote:IsA("RemoteEvent") then
+		return remote
+	end
+	return nil
+end
 
--- The farm runs a few studs below the store floor so the character stays out
--- of sight. Nothing solid is down there, so gravity slowly drags the character
--- into the void between pivot steps and the boxes leave event range. This
--- transparent, anchored, client-only slab spans the whole store and stands the
--- character at the exact farming height for the entire run.
-local function createFarmPlatform(core, boxes, yOffset, margin, thickness)
-	local workspace = core.services.workspace
-	local minX, maxX, minY, minZ, maxZ
+local function fireBoxes(remote, boxes)
+	local fired = 0
+	for _, box in ipairs(boxes) do
+		if box.Parent and getBoxHp(box) > 0 then
+			local ok = pcall(function()
+				remote:FireServer(box)
+			end)
+			if ok then
+				fired += 1
+			end
+		end
+	end
+	return fired
+end
+
+-- One station: teleport, let the position replicate, then fire every live box
+-- `jewelryPasses` times. The position lock stays active through the settle and
+-- the volleys so server position correction cannot drag the character away.
+local function sweepStation(core, isLocked, remote, folder, station, label)
+	local movement = core.settings.movement
+	local waitTime = math.max(core:getBaseWait(), movement.jewelryStationWait or 0.2)
+	local passes = math.max(1, math.floor(movement.jewelryPasses or 3))
+	local interval = math.max(0, movement.jewelryVolleyInterval or 0.1)
+	local target = CFrame.new(station)
+
+	if not core:pivot(target, isLocked, label) then
+		return false
+	end
+	core:enforcePosition(target, waitTime + passes * interval + 0.2)
+
+	if not core:waitGuarded(waitTime, isLocked) then
+		return false
+	end
+
+	for pass = 1, passes do
+		if not core:guard(isLocked) then
+			return false
+		end
+
+		local boxes = collectBoxes(core, folder)
+		if #boxes > 0 then
+			core:enforcePosition(target, interval + 0.2)
+			fireBoxes(remote, boxes)
+		end
+
+		if pass < passes then
+			task.wait(interval)
+		end
+	end
+
+	return true
+end
+
+-- Fallback when the station route stops adding loot: visit every live box and
+-- fire it from a few studs below, where the server's hit range still reaches.
+local function deepSweep(core, isLocked, remote, folder, label)
+	local movement = core.settings.movement
+	local waitTime = math.max(core:getBaseWait(), movement.jewelryStationWait or 0.2)
+	local yOffset = movement.boxYOffset or -6
+	local passes = math.max(1, math.floor(movement.jewelryPasses or 3))
+	local interval = math.max(0, movement.jewelryVolleyInterval or 0.1)
+	local boxes = collectBoxes(core, folder)
+
+	if #boxes == 0 then
+		return true
+	end
+
+	-- The sweep teleports below the store floor, so noclip is only needed
+	-- here. The normal station route stands on the floor and keeps collision.
+	local noclipConnection = core:startNoclip(isLocked)
+	local function finish(result)
+		core:releasePosition()
+		core:stopNoclip(noclipConnection)
+		return result
+	end
+
+	core:setStep(label .. " (deep sweep)")
 
 	for _, box in ipairs(boxes) do
+		if not core:guard(isLocked) then
+			return finish(false)
+		end
+
 		local position = core:getInstancePosition(box)
 		if position then
-			minX = minX and math.min(minX, position.X) or position.X
-			maxX = maxX and math.max(maxX, position.X) or position.X
-			minY = minY and math.min(minY, position.Y) or position.Y
-			minZ = minZ and math.min(minZ, position.Z) or position.Z
-			maxZ = maxZ and math.max(maxZ, position.Z) or position.Z
+			local target = CFrame.new(position + Vector3.new(0, yOffset, 0))
+			if not core:pivot(target, isLocked) then
+				return finish(false)
+			end
+			core:enforcePosition(target, waitTime + passes * interval + 0.2)
+
+			if not core:waitGuarded(waitTime, isLocked) then
+				return finish(false)
+			end
+
+			for pass = 1, passes do
+				if not core:guard(isLocked) then
+					return finish(false)
+				end
+				core:enforcePosition(target, interval + 0.2)
+				fireBoxes(remote, { box })
+				if pass < passes then
+					task.wait(interval)
+				end
+			end
+		end
+
+		if core:hasCash(Jewelry.targetCash) then
+			core:setStep(label)
+			return finish(true)
 		end
 	end
 
-	if not minX or not maxX or not minZ or not maxZ then
-		return nil
-	end
-
-	local humanoid = core.shared.getHumanoid()
-	local hipHeight = humanoid and humanoid.HipHeight or 2
-	if not hipHeight or hipHeight <= 0 then
-		hipHeight = 2
-	end
-
-	local root = core:getRoot()
-	local rootHalfHeight = root and root.Size.Y / 2 or 1
-
-	thickness = math.max(1, thickness or 2)
-	margin = math.max(0, margin or 30)
-
-	-- A standing character's feet sit HipHeight + half the root height below
-	-- the root centre. Put the slab top exactly there so the farming height
-	-- stays identical to the pivot goal.
-	local feetDrop = hipHeight + rootHalfHeight
-	local topY = (minY or 0) + (yOffset or -6) - feetDrop - 0.05
-	local center = Vector3.new(
-		(minX + maxX) / 2,
-		topY - thickness / 2,
-		(minZ + maxZ) / 2
-	)
-	local size = Vector3.new(
-		(maxX - minX) + margin * 2,
-		thickness,
-		(maxZ - minZ) + margin * 2
-	)
-
-	local existing = workspace:FindFirstChild(PLATFORM_NAME)
-	if existing then
-		existing:Destroy()
-	end
-
-	local platform = Instance.new("Part")
-	platform.Name = PLATFORM_NAME
-	platform.Anchored = true
-	platform.CanCollide = true
-	platform.CanTouch = false
-	platform.CanQuery = false
-	platform.CastShadow = false
-	platform.Transparency = 1
-	platform.Material = Enum.Material.SmoothPlastic
-	platform.Size = size
-	platform.CFrame = CFrame.new(center)
-	platform.Parent = workspace
-	return platform
-end
-
-local function snapToFarmHeight(core, farmRootY)
-	local character = core.shared.getCharacter()
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root or math.abs(root.Position.Y - farmRootY) <= 0.05 then
-		return
-	end
-
-	local pivot = character:GetPivot()
-	local rotation = pivot - pivot.Position
-	character:PivotTo(CFrame.new(pivot.Position.X, farmRootY, pivot.Position.Z) * rotation)
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-end
-
--- Noclip turns every character part non-collidable, so the slab cannot catch
--- the character during parts of the run. This clamp keeps the root at the
--- farming height during the vent wait and any pause. The initial snap replaces
--- the old free-fall from the travel pivot with an instant move to the farm.
-local function startFarmGuard(core, farmRootY)
-	if not farmRootY then
-		return nil
-	end
-
-	snapToFarmHeight(core, farmRootY)
-
-	return core.services.runService.Heartbeat:Connect(function()
-		if core.stopped then
-			return
-		end
-
-		local root = core:getRoot()
-		if not root or root.Position.Y >= farmRootY - 0.05 then
-			return
-		end
-
-		snapToFarmHeight(core, farmRootY)
-	end)
+	core:setStep(label)
+	return finish(true)
 end
 
 local function enterVent(core, isLocked)
@@ -312,9 +322,8 @@ local function waitForVentStart(core, isLocked, fromPosition, soundStarted, time
 
 		local root = core:getRoot()
 		if root and fromPosition then
-			-- Compare horizontal movement only: startFarmGuard has already
-			-- snapped the character vertically, so a Y delta is not proof
-			-- that the server vent teleport happened.
+			-- Compare horizontal movement only: the vent teleport can change
+			-- Y without moving the character through the store.
 			local dx = root.Position.X - fromPosition.X
 			local dz = root.Position.Z - fromPosition.Z
 			if dx * dx + dz * dz > 25 then
@@ -327,8 +336,9 @@ local function waitForVentStart(core, isLocked, fromPosition, soundStarted, time
 	return true
 end
 
-local function farm(core, isLocked, existingPlatform)
+local function farm(core, isLocked)
 	if not core:guardLock(isLocked) then
+		core.state.midHeist = false
 		return false
 	end
 
@@ -345,71 +355,37 @@ local function farm(core, isLocked, existingPlatform)
 	local workspace = core.services.workspace
 	local store = workspace:FindFirstChild("JewelryStore")
 	local folder = store and store:FindFirstChild("JewelryBoxes")
-	local manager = folder and folder:FindFirstChild("JewelryManager")
-	local remote = manager and manager:FindFirstChild("Event")
+	local remote = findRemote(store, folder)
 
-	if not folder or not remote or not remote:IsA("RemoteEvent") then
+	if not folder or not remote then
 		warn("JewelryBoxes or JewelryManager.Event not found")
+		core.state.midHeist = false
 		return false
 	end
 
 	local movement = core.settings.movement
 	local maxFarmSeconds = core.settings.timing.jewelryMaxFarmSeconds
 		or core.settings.timing.maxFarmSeconds
+	local deepSweepAfter = math.max(1, math.floor(movement.jewelryDeepSweepAfter or 2))
 	local debug = getgenv().MadCityAutoRobberDebugJewelry
 	local start = os.clock()
-	local noclipConnection = core:startNoclip(isLocked)
 	core.state.midHeist = true
 
-	local heartbeat = core.services.runService.Heartbeat
-
-	local tour = {}
-	local tourIndex = 1
-	local nextVolleyAt = 0
-	local nextBagCheck = 0
-	local restockNotified = false
-	local volleyInterval = movement.jewelryVolleyInterval or 0.1
-	local firesPerBox = math.max(1, math.floor(movement.firesPerBox or 1))
-	local speed = movement.jewelrySpeed or 50
-	local minSpeed = movement.jewelryMinSpeed or 12
-	local slowRadius = movement.jewelrySlowRadius or 8
-	local yOffset = movement.boxYOffset
-
-	local firstBoxes = collectBoxes(core, folder)
-	local platform = existingPlatform
-	if not platform and movement.jewelryPlatform ~= false and #firstBoxes > 0 then
-		local ok, created = pcall(
-			createFarmPlatform,
-			core,
-			firstBoxes,
-			yOffset,
-			movement.jewelryPlatformMargin,
-			movement.jewelryPlatformThickness
-		)
-		if ok then
-			platform = created
-		elseif debug then
-			warn("[JEWDBG] platform failed: " .. tostring(created))
-		end
-	end
-
-	-- Every exit path shares the same cleanup so the platform can never be
-	-- left behind after the farm ends.
+	-- The stations stand on the store floor, so the farm keeps normal
+	-- collision. Noclip is enabled only for the deep-sweep fallback below.
 	local function finish(result)
-		if platform and platform.Parent then
-			platform:Destroy()
-		end
-		platform = nil
+		core:releasePosition()
 		core.state.midHeist = false
-		core:stopNoclip(noclipConnection)
 		return result
 	end
 
-	while not core:hasCash(Jewelry.targetCash) do
-		-- Heartbeat gives this loop a frame delta for smooth, continuous
-		-- movement while the event volleys run at their own interval.
-		local dt = math.min(heartbeat:Wait(), 0.1)
+	local lastEarned = core:getHeistEarned()
+	local stalledCycles = 0
+	local deepSweepNotified = false
+	local restockNotified = false
+	local cycle = 0
 
+	while not core:hasCash(Jewelry.targetCash) do
 		if core.stopped then
 			return finish(false)
 		end
@@ -433,25 +409,7 @@ local function farm(core, isLocked, existingPlatform)
 			break
 		end
 
-		-- Debug: report the bag growth a few times per second.
-		if debug and os.clock() >= nextBagCheck then
-			nextBagCheck = os.clock() + 0.1
-			print("[JEWDBG] earned", core:getHeistEarned(), "at", string.format("%.1f", elapsed))
-		end
-
 		local boxes = collectBoxes(core, folder)
-		local root = core:getRoot()
-		if not root then
-			task.wait(0.05)
-			continue
-		end
-
-		-- The platform stands the character up, but gravity still applies
-		-- between pivot steps, so zero the fall velocity every frame. Any
-		-- missed step then produces a tiny drop instead of a freefall.
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
-
 		if #boxes == 0 then
 			-- Every box is broken. The store restocks them quickly, so keep
 			-- the farm alive and rescan instead of collecting a partial bag.
@@ -464,24 +422,6 @@ local function farm(core, isLocked, existingPlatform)
 			if debug then
 				print("[JEWDBG] waiting for restock at", string.format("%.1f", elapsed))
 			end
-
-			if movement.jewelryPlatform ~= false and (not platform or not platform.Parent) then
-				local allBoxes = collectAllBoxes(core, folder)
-				if #allBoxes > 0 then
-					local ok, created = pcall(
-						createFarmPlatform,
-						core,
-						allBoxes,
-						yOffset,
-						movement.jewelryPlatformMargin,
-						movement.jewelryPlatformThickness
-					)
-					if ok and created then
-						platform = created
-					end
-				end
-			end
-
 			task.wait(0.1)
 			continue
 		end
@@ -493,89 +433,48 @@ local function farm(core, isLocked, existingPlatform)
 			end
 		end
 
-		-- Defensive: recreate the platform if the game ever removes it.
-		if movement.jewelryPlatform ~= false and (not platform or not platform.Parent) then
-			local ok, created = pcall(
-				createFarmPlatform,
-				core,
-				boxes,
-				yOffset,
-				movement.jewelryPlatformMargin,
-				movement.jewelryPlatformThickness
-			)
-			if ok and created then
-				platform = created
+		cycle += 1
+		for index, station in ipairs(STATIONS) do
+			if not sweepStation(core, isLocked, remote, folder, station, label) then
+				return finish(false)
 			end
-		end
-
-		-- Skip boxes that broke since the tour was built.
-		while tourIndex <= #tour do
-			local entry = tour[tourIndex]
-			if entry.Parent and getBoxHp(entry) > 0 and core:getInstancePosition(entry) then
-				break
-			end
-			tourIndex += 1
-		end
-
-		if tourIndex > #tour then
-			tour = buildTour(core, boxes, root.Position)
-			tourIndex = 1
-			if #tour == 0 then
-				task.wait(0.1)
-				continue
-			end
-		end
-
-		local target = core:getInstancePosition(tour[tourIndex])
-		if target then
-			local goal = target + Vector3.new(0, yOffset, 0)
-			local delta = goal - root.Position
-			local distance = delta.Magnitude
-
-			if distance > 1 then
-				-- Slow down near a box so it stays inside hit range for a few
-				-- volleys, but never stop: the next stop is always selected.
-				local currentSpeed = speed
-				if distance < slowRadius then
-					currentSpeed = math.max(minSpeed, speed * (distance / slowRadius))
-				end
-
-				local step = math.min(distance, currentSpeed * dt)
-				local direction = delta / distance
-				local nextPosition = root.Position + direction * step
-				local flatDirection = Vector3.new(direction.X, 0, direction.Z)
-				local goalCFrame = flatDirection.Magnitude > 0.001
-					and CFrame.lookAt(nextPosition, nextPosition + flatDirection)
-					or CFrame.new(nextPosition)
-
-				local character = core.shared.getCharacter()
-				if character then
-					character:PivotTo(goalCFrame)
-				end
-			else
-				-- Arrived: keep moving to the next stop instead of waiting for
-				-- this box's health to drop.
-				tourIndex += 1
-			end
-		else
-			tourIndex += 1
-		end
-
-		-- Fire every live box once per volley. The server only accepts hits
-		-- for boxes near the player, so whichever cluster is closest breaks
-		-- while the character is already travelling to the next one.
-		if os.clock() >= nextVolleyAt then
-			local fired = 0
-			for _, box in ipairs(boxes) do
-				for _ = 1, firesPerBox do
-					remote:FireServer(box, true)
-				end
-				fired += 1
-			end
-			nextVolleyAt = os.clock() + volleyInterval
 
 			if debug then
-				print("[JEWDBG] volley", fired, "boxes at", string.format("%.1f", elapsed))
+				print(
+					"[JEWDBG] station", index, "cycle", cycle,
+					"earned", core:getHeistEarned(),
+					"at", string.format("%.1f", elapsed)
+				)
+			end
+
+			if core:hasCash(Jewelry.targetCash) then
+				return finish(not core:isDead() and not isLocked())
+			end
+		end
+
+		local earned = core:getHeistEarned()
+		if earned > lastEarned then
+			lastEarned = earned
+			stalledCycles = 0
+			deepSweepNotified = false
+		else
+			stalledCycles += 1
+		end
+
+		if stalledCycles >= deepSweepAfter then
+			stalledCycles = 0
+			if not deepSweepNotified then
+				deepSweepNotified = true
+				if core.stats then
+					core.stats:recordEvent("Jewelry: stations stalled, deep sweep")
+				end
+			end
+			if not deepSweep(core, isLocked, remote, folder, label) then
+				return finish(false)
+			end
+			lastEarned = core:getHeistEarned()
+			if core:hasCash(Jewelry.targetCash) then
+				return finish(not core:isDead() and not isLocked())
 			end
 		end
 	end
@@ -586,53 +485,9 @@ end
 function Jewelry.run(core)
 	local isLocked = core:lockChecker(Jewelry.lockName, Jewelry.lockWhenMissing)
 	local timing = core.settings.timing
-	local movement = core.settings.movement
 
 	if not core:travel(Jewelry.destination, isLocked, "Teleporting to Jewelry...") then
 		return false
-	end
-
-	-- Build the slab from every box, broken or not, so it exists even when
-	-- the store is still restocking. The height clamp then snaps the character
-	-- straight to the farm level after the vent instead of letting it fall.
-	local store = core.services.workspace:FindFirstChild("JewelryStore")
-	local folder = store and store:FindFirstChild("JewelryBoxes")
-	local boxes = folder and collectAllBoxes(core, folder) or {}
-	local farmRootY
-	for _, box in ipairs(boxes) do
-		local position = core:getInstancePosition(box)
-		local rootY = position and position.Y + (movement.boxYOffset or -6)
-		if rootY and (not farmRootY or rootY < farmRootY) then
-			farmRootY = rootY
-		end
-	end
-
-	local platform
-	if movement.jewelryPlatform ~= false and #boxes > 0 then
-		local ok, created = pcall(
-			createFarmPlatform,
-			core,
-			boxes,
-			movement.boxYOffset,
-			movement.jewelryPlatformMargin,
-			movement.jewelryPlatformThickness
-		)
-		if ok then
-			platform = created
-		end
-	end
-
-	local fallGuard
-
-	local function cleanup()
-		if fallGuard then
-			fallGuard:Disconnect()
-			fallGuard = nil
-		end
-		if platform and platform.Parent then
-			platform:Destroy()
-		end
-		platform = nil
 	end
 
 	-- Watch the vent break sound before the trigger fires so a fast Play call
@@ -642,32 +497,33 @@ function Jewelry.run(core)
 
 	core:setNoclip(true)
 	local entered, ventPosition = enterVent(core, isLocked)
-	if not entered then
-		stopSoundWatch()
-		cleanup()
-		core.state.midHeist = false
-		return false
+	local vented = false
+
+	if entered then
+		core:setNoclip(false)
+		vented = waitForVentStart(core, isLocked, ventPosition, soundStarted, timing.ventWait)
+	else
+		-- The vent trigger/prompt is missing. Use the friend's direct entry
+		-- CFrame and give the server a second to register the new position.
+		core:setStep("Entering Jewelry...")
+		if core:pivot(ENTRY_CFRAME, isLocked) then
+			core:enforcePosition(ENTRY_CFRAME, 1.2)
+			vented = core:waitGuarded(1, isLocked)
+		end
+		core:setNoclip(false)
 	end
 
-	core:setNoclip(false)
-	fallGuard = startFarmGuard(core, farmRootY)
-
-	local vented = waitForVentStart(core, isLocked, ventPosition, soundStarted, timing.ventWait)
 	stopSoundWatch()
 	if not vented then
-		cleanup()
 		core.state.midHeist = false
 		return false
 	end
 
-	if not farm(core, isLocked, platform) then
-		cleanup()
+	if not farm(core, isLocked) then
 		return false
 	end
 
-	local result = core:collect("Collecting Jewelry cash...")
-	cleanup()
-	return result
+	return core:collect("Collecting Jewelry cash...")
 end
 
 return Jewelry
