@@ -188,6 +188,7 @@ function Core.new(shared, performance, stats)
 	self.deathConnection = nil
 	self.characterAddedConnection = nil
 	self.cameraConnection = nil
+	self.seasonRewardConnection = nil
 	self.noclipConnections = {}
 	self.positionLockCFrame = nil
 	self.positionLockUntil = 0
@@ -198,6 +199,10 @@ function Core.new(shared, performance, stats)
 	self.skipIntroEnabled = not (shared.settings.skipIntro
 		and shared.settings.skipIntro.enabled == false)
 	self.skipIntroHudUntil = 0
+	self.hideSeasonRewards = not (shared.settings.seasonRewards
+		and shared.settings.seasonRewards.hideUi == false)
+	self.hideSeasonRewardButton = not (shared.settings.seasonRewards
+		and shared.settings.seasonRewards.hidePhoneButton == false)
 	return self
 end
 
@@ -870,6 +875,10 @@ function Core:stop()
 		self.cameraConnection:Disconnect()
 		self.cameraConnection = nil
 	end
+	if self.seasonRewardConnection then
+		self.seasonRewardConnection:Disconnect()
+		self.seasonRewardConnection = nil
+	end
 
 	-- A reload can stop a core while a noclip listener is still running.
 	-- Disconnect every listener so the old core cannot keep the shared
@@ -893,7 +902,9 @@ function Core:enableGameplayHud()
 		return
 	end
 
-	for _, name in ipairs({ "MainGUI", "MessageGUI", "MarkerGUI", "SeasonGUI", "NewsGUI" }) do
+	-- SeasonGUI is deliberately excluded: it is the full-screen season
+	-- rewards page, and watchSeasonRewards keeps it closed.
+	for _, name in ipairs({ "MainGUI", "MessageGUI", "MarkerGUI", "NewsGUI" }) do
 		local gui = playerGui:FindFirstChild(name)
 		if gui and gui:IsA("ScreenGui") and not gui.Enabled then
 			gui.Enabled = true
@@ -979,6 +990,54 @@ function Core:skipIntro()
 	pcall(function()
 		self.services.guiService.SelectedObject = nil
 	end)
+end
+
+-- The phone's Rewards button opens PlayerGui.SeasonGUI, a full-screen list
+-- of every season/rank reward. Keep the page closed and hide the button so
+-- it cannot cover the screen mid-run.
+function Core:watchSeasonRewards()
+	if not self.hideSeasonRewards and not self.hideSeasonRewardButton then
+		return
+	end
+
+	local function enforce()
+		if self.stopped then
+			return
+		end
+
+		local player = self.services.players.LocalPlayer
+		local playerGui = player and player:FindFirstChild("PlayerGui")
+		if not playerGui then
+			return
+		end
+
+		if self.hideSeasonRewards then
+			local seasonGui = playerGui:FindFirstChild("SeasonGUI")
+			if seasonGui then
+				if seasonGui:IsA("ScreenGui") and seasonGui.Enabled then
+					seasonGui.Enabled = false
+				end
+				local seasonHud = seasonGui:FindFirstChild("SeasonHUD")
+				if seasonHud and seasonHud:IsA("GuiObject") and seasonHud.Visible then
+					seasonHud.Visible = false
+				end
+			end
+		end
+
+		if self.hideSeasonRewardButton then
+			local mainGui = playerGui:FindFirstChild("MainGUI")
+			local phoneHud = mainGui and mainGui:FindFirstChild("PhoneHUD")
+			local phone = phoneHud and phoneHud:FindFirstChild("Phone")
+			local home = phone and phone:FindFirstChild("HomeScreen")
+			local rewards = home and home:FindFirstChild("Rewards")
+			if rewards and rewards:IsA("GuiObject") and rewards.Visible then
+				rewards.Visible = false
+			end
+		end
+	end
+
+	enforce()
+	self.seasonRewardConnection = self.services.runService.Heartbeat:Connect(enforce)
 end
 
 function Core:startCameraLock()
@@ -1894,6 +1953,7 @@ function Core:start()
 		return
 	end
 	self:skipIntro()
+	self:watchSeasonRewards()
 	self:startCameraLock()
 	self:watchForDisconnects()
 	self:waitForGame()

@@ -128,6 +128,14 @@ Shared.settings = {
 		hudSeconds = 15,
 	},
 
+	-- The phone's Rewards button opens PlayerGui.SeasonGUI, a full-screen
+	-- list of every season/rank reward. Keep that UI closed and hide the
+	-- phone button so it cannot cover the screen during a run.
+	seasonRewards = {
+		hideUi = true,
+		hidePhoneButton = true,
+	},
+
 	rejoin = {
 		delay = 0,
 		queueHandler = false,

@@ -29,6 +29,18 @@ Below the stats panel, a player list shows every player in the server. Each
 name is colored with that player's team color; players without a team appear
 gray. The list updates automatically as players join, leave, or change teams.
 
+## Season rewards
+
+The phone's `Rewards` button normally opens `PlayerGui.SeasonGUI`, a
+full-screen list of every season/rank reward. The Auto Robber keeps
+`SeasonGUI` disabled and `SeasonHUD` hidden, and hides the phone's
+`HomeScreen.Rewards` button so the page cannot cover the screen. The phone's
+team-change screen is untouched. Settings live in
+`Shared.settings.seasonRewards`:
+
+- `hideUi` (true) — keep `SeasonGUI` closed.
+- `hidePhoneButton` (true) — hide the phone's `Rewards` button.
+
 ## Camera, loadscreen, and team switching
 
 The join loadscreen (`PlayerGui.LoadingGUI`) and the team-selection menu
