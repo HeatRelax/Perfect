@@ -29,6 +29,15 @@ Below the stats panel, a player list shows every player in the server. Each
 name is colored with that player's team color; players without a team appear
 gray. The list updates automatically as players join, leave, or change teams.
 
+## Rank rewards
+
+Rank unlocks normally pop a dialogue for every reward (`You unlocked Italti GT
+as a reward for Rank 50`, then the next one, and so on). The Auto Robber hides
+that popup as soon as it renders, so it cannot cover the screen mid-run. Other
+dialogue messages are untouched. Settings live in `Shared.settings.rankRewards`:
+
+- `hidePopup` (true) — suppress the rank reward dialogue.
+
 ## Camera, loadscreen, and team switching
 
 The join loadscreen (`PlayerGui.LoadingGUI`) and the team-selection menu

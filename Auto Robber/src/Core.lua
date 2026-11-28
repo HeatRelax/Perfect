@@ -188,6 +188,7 @@ function Core.new(shared, performance, stats)
 	self.deathConnection = nil
 	self.characterAddedConnection = nil
 	self.cameraConnection = nil
+	self.rankRewardConnection = nil
 	self.noclipConnections = {}
 	self.positionLockCFrame = nil
 	self.positionLockUntil = 0
@@ -198,6 +199,8 @@ function Core.new(shared, performance, stats)
 	self.skipIntroEnabled = not (shared.settings.skipIntro
 		and shared.settings.skipIntro.enabled == false)
 	self.skipIntroHudUntil = 0
+	self.hideRankRewardPopup = not (shared.settings.rankRewards
+		and shared.settings.rankRewards.hidePopup == false)
 	return self
 end
 
@@ -870,6 +873,10 @@ function Core:stop()
 		self.cameraConnection:Disconnect()
 		self.cameraConnection = nil
 	end
+	if self.rankRewardConnection then
+		self.rankRewardConnection:Disconnect()
+		self.rankRewardConnection = nil
+	end
 
 	-- A reload can stop a core while a noclip listener is still running.
 	-- Disconnect every listener so the old core cannot keep the shared
@@ -979,6 +986,59 @@ function Core:skipIntro()
 	pcall(function()
 		self.services.guiService.SelectedObject = nil
 	end)
+end
+
+-- Rank unlocks are announced through the shared dialogue HUD as
+-- "You unlocked <name> as a reward for Rank N", one popup per reward. Hide
+-- the popup as soon as its first words render; the dialogue script keeps
+-- running and clears itself, so no other state has to be touched.
+function Core:watchRankRewards()
+	if not self.hideRankRewardPopup then
+		return
+	end
+
+	local function enforce()
+		if self.stopped then
+			return
+		end
+
+		local player = self.services.players.LocalPlayer
+		local playerGui = player and player:FindFirstChild("PlayerGui")
+		local messageGui = playerGui and playerGui:FindFirstChild("MessageGUI")
+		local dialogue = messageGui and messageGui:FindFirstChild("DialogueHUD")
+		local bg = dialogue and dialogue:FindFirstChild("BG")
+		if not bg or not bg.Visible then
+			return
+		end
+
+		local textFrame = bg:FindFirstChild("TextFrame")
+		if not textFrame or not textFrame.Visible then
+			return
+		end
+
+		-- RichText renders one Group label per word. Rebuild the sentence and
+		-- normalize the spaces before looking for the reward opener.
+		local words = {}
+		for _, child in ipairs(textFrame:GetDescendants()) do
+			if child:IsA("TextLabel") and child.Name:match("^Group") then
+				table.insert(words, child.Text)
+			end
+		end
+		if #words == 0 then
+			return
+		end
+
+		local text = table.concat(words, " "):gsub("%s+", " ")
+		if text:find("You unlocked", 1, true) or text:find("as a reward", 1, true) then
+			bg.Visible = false
+			pcall(function()
+				bg:SetAttribute("Blocking", false)
+			end)
+		end
+	end
+
+	enforce()
+	self.rankRewardConnection = self.services.runService.Heartbeat:Connect(enforce)
 end
 
 function Core:startCameraLock()
@@ -1894,6 +1954,7 @@ function Core:start()
 		return
 	end
 	self:skipIntro()
+	self:watchRankRewards()
 	self:startCameraLock()
 	self:watchForDisconnects()
 	self:waitForGame()
