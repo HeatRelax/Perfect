@@ -128,14 +128,6 @@ Shared.settings = {
 		hudSeconds = 15,
 	},
 
-	-- Rank unlocks are announced through the shared dialogue HUD as
-	-- "You unlocked <name> as a reward for Rank N", one popup per reward.
-	-- The farm hides those popups so they cannot cover the screen mid-run;
-	-- every other dialogue message is left alone.
-	rankRewards = {
-		hidePopup = true,
-	},
-
 	rejoin = {
 		delay = 0,
 		queueHandler = false,
