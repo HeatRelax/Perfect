@@ -225,9 +225,11 @@ never blocked:
 
 The collect step no longer sleeps a fixed 1.5s at the criminal base.
 `Core:getPing()` reads `Player:GetNetworkPing()` (falling back to the `Stats`
-service's `Data Ping`) and `Core:getBaseWait()` waits one round trip plus a
-100ms buffer, clamped to 0.1-1.0s. The server pays out when it registers the
-player at the base, so the next robbery starts as soon as that round trip
+service's `Data Ping`). `Core:getBaseWait()` waits one round trip plus a 100ms
+buffer, clamped to 0.1-1.0s, for parking and station timing. The collect step
+uses `Core:getCollectWait()` instead, which waits the live ping plus 300ms so
+a late payout packet cannot be skipped. The server pays out when it registers
+the player at the base, so the next robbery starts as soon as that wait
 finishes. Per-robbery stats use the increase of the total cash HUD across the
 collect wait, capped at the heist's maximum. A fresh bag already sitting at
 that maximum is recorded as the full payout even if the total HUD has not
@@ -460,9 +462,10 @@ Then add `"Example"` to `Shared.settings.robberyOrder`.
 | `core:travel(destination, isLocked, label)` | respawn via Prisoners if needed, noclip teleport |
 | `core:enforcePosition(cframe, duration)` | re-apply a teleport target on `RunService.Stepped` |
 | `core:releasePosition()` | clear the active teleport lock |
-| `core:collect(label)` | teleport to the criminal base, wait ping + 100ms, record the real payout |
+| `core:collect(label)` | teleport to the criminal base, wait ping + 300ms, record the real payout |
 | `core:getPing()` | live round-trip time in seconds (Player API, Stats fallback) |
 | `core:getBaseWait()` | ping plus a 100ms buffer, clamped to 0.1-1.0s |
+| `core:getCollectWait()` | ping plus a 300ms buffer for the collect payout |
 | `core:waitForCash(target, isLocked, label)` | generic wait-until-cash flow, pins the farm spot |
 | `core:waitForSolo(isLocked, label)` | idle while other players are present; aborts the active heist |
 | `core:guard(isLocked)` | solo, alive, and heist-open check |

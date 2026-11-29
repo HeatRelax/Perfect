@@ -485,6 +485,14 @@ function Core:getBaseWait()
 	)
 end
 
+-- Collecting is the only wait where a late packet costs the payout: the next
+-- heist starts as soon as this returns. Give it a full round trip plus 300ms
+-- instead of the shorter buffer used for parking and station waits.
+function Core:getCollectWait()
+	local timing = self.settings.timing
+	return self:getPing() + (timing.collectWaitBuffer or 0.3)
+end
+
 function Core:getInstancePosition(instance)
 	return self.shared.getInstancePosition(instance)
 end
@@ -2352,9 +2360,9 @@ function Core:collect(label)
 		return false
 	end
 
-	-- The server grants the payout once it has seen the player at the base:
-	-- one round trip plus the 100ms buffer. There is no reason to sit there.
-	task.wait(self:getBaseWait())
+	-- The server grants the payout once it has seen the player at the base.
+	-- Wait a full round trip plus 300ms so a late packet cannot skip it.
+	task.wait(self:getCollectWait())
 	self.state.midHeist = false
 
 	if self:isDead() then

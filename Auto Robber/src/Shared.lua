@@ -95,10 +95,14 @@ Shared.settings = {
 		jewelryMaxFarmSeconds = 180,
 
 		-- Base wait = live ping + buffer, clamped to these bounds. The
-		-- server needs the collect position plus one round trip to pay out.
+		-- server needs the position plus one round trip to register it.
 		baseWaitBuffer = 0.1,
 		baseWaitMin = 0.1,
 		baseWaitMax = 1.0,
+
+		-- The collect wait is live ping plus this buffer. It is longer than
+		-- the base wait so the payout always lands before the next heist.
+		collectWaitBuffer = 0.3,
 	},
 
 	idle = {
