@@ -302,8 +302,11 @@ include the offline gap between a hop and the next execution. `Elapsed` is the
 wall-clock time since the session began and does include those gaps. Cash per
 hour uses active runtime, which makes it a better farming-rate measure.
 
-To force a fresh session, delete `MadCityAutoRobberStats_<PlaceId>.json` or
-wait longer than `sessionResumeWindow` before the next execution.
+To force a fresh session, clear the saved state before the next execution:
+`getgenv().MadCityAutoRobberStats_<PlaceId> = nil` and delete
+`MadCityAutoRobberStats_<PlaceId>.json`. Deleting only the file is not enough
+when the executor keeps `getgenv` alive between re-executions. Alternatively,
+wait longer than `sessionResumeWindow` so the saved session goes stale.
 
 Progress is saved every 30 seconds (`Shared.settings.stats.persistInterval`)
 and before intentional rejoins, disconnect recovery, and shutdown.
