@@ -277,15 +277,23 @@ function Core:isRobberyDone(name)
 	return name ~= nil and self.state.doneRobberies[name] == true
 end
 
+-- Clear the abort flag and report whether the run can continue. Main calls
+-- this both for the aborted robbery and for a robbery that an abort already
+-- marked done, so the rest of the cycle never inherits the flag.
+function Core:clearAbort()
+	self.state.aborted = false
+	self.state.abortReason = nil
+	return not self.state.rejoining and not self.state.aborting and not self.stopped
+end
+
 -- Main uses this to tell "the heist was abandoned on purpose" apart from a
--- fatal failure. Returns true only when the run can continue.
+-- fatal failure. Returns true only when an abort was set and the run can
+-- continue.
 function Core:consumeAbort()
 	if not self.state.aborted then
 		return false
 	end
-	self.state.aborted = false
-	self.state.abortReason = nil
-	return not self.state.rejoining and not self.state.aborting and not self.stopped
+	return self:clearAbort()
 end
 
 -- Loot earned in the current heist. The HUD can still show the previous
@@ -1336,7 +1344,7 @@ function Core:abortHeist(isLocked)
 		return false
 	end
 
-	local robberyName = self.state.robberyStartedAt and self.state.currentRobbery or nil
+	local robberyName = self.state.currentRobbery
 	self.state.aborted = true
 	self.state.abortReason = "player"
 

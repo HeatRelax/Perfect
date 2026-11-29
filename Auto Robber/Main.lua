@@ -178,7 +178,10 @@ core:start()
 -- only a real failure (rejoin, death, missing module) ends it.
 local function runRobbery(robbery)
 	if core:isRobberyDone(robbery.name) then
-		return true
+		-- An abort marks the interrupted heist done before the flow unwinds.
+		-- Clear that flag here, or the next mini-heist sweep would see it and
+		-- stop the cycle.
+		return core:clearAbort()
 	end
 	if robbery.run(core) then
 		return true

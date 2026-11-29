@@ -411,7 +411,8 @@ Then add `"Example"` to `Shared.settings.robberyOrder`.
 | `core:guard(isLocked)` | solo, alive, and heist-open check |
 | `core:abortHeist(isLocked)` | abandon the active heist, mark it done, park at the base |
 | `core:isRobberyDone(name)` | true when a robbery is finished for this cycle |
-| `core:consumeAbort()` | clears a player-join abort; true when the cycle can continue |
+| `core:consumeAbort()` | clears an abort; true only when one was set and the run can continue |
+| `core:clearAbort()` | unconditionally clears the abort flag; true when the run can continue |
 | `core:guardLock(isLocked)` | heist-open check only |
 | `core:tweenTo(position, speed, isLocked)` | smooth movement |
 | `core:startNoclip(isLocked)` / `core:stopNoclip(conn)` | noclip pump |
