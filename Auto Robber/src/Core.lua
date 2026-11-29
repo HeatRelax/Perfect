@@ -1329,8 +1329,8 @@ end
 
 -- A player joined while the bot was robbing: the heist is over. Mark it as
 -- robbed so the cycle does not come back to it, then hold at the base until
--- the server is solo again. The partial bag is delivered at the base; the
--- game treats the heist as collected either way.
+-- the server is solo again. Any partial bag is abandoned; the game treats the
+-- heist as collected, so it cannot be re-robbed until the next rejoin.
 function Core:abortHeist(isLocked)
 	if self.state.aborted or self.state.aborting then
 		return false
