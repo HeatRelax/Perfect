@@ -12,6 +12,7 @@ src/
   robberies/
     Jewelry.lua
     Club.lua
+    Ship.lua
     Casino.lua
     Bank.lua
     MiniHeists.lua        fast sweep of the $500 map cash pickups
@@ -81,11 +82,13 @@ Settings live in `Shared.settings.skipIntro`:
 - `hudSeconds` (15) — how long to keep re-enabling the HUD after join.
 
 Criminals can no longer be selected directly, so the script switches to
-`Prisoners` when it needs a fresh respawn. It then teleports straight to the
-heist; committing the robbery promotes the character back to Criminals. A
-living character is sent to the heist without any extra respawn.
+`Prisoners` when it needs a fresh respawn while traveling to a heist. It then
+teleports straight to the heist; committing the robbery promotes the character
+back to Criminals. A living character is sent to the heist without any extra
+respawn. The criminal-base collect and idle teleports do not use this path:
+they are direct CFrame moves with a position lock.
 
-All robbery cash targets are doubled for the global VIP 2x cash bonus:
+Robbery cash targets (the four main heists use the doubled VIP values):
 
 | Robbery | Target |
 | --- | --- |
@@ -93,6 +96,9 @@ All robbery cash targets are doubled for the global VIP 2x cash bonus:
 | Casino | `$8000` |
 | Club | `$12000` |
 | Jewelry | `$10000` |
+| Ship | `$4000` (fixed) |
+
+The Ship payout is fixed at `$4000`; it is not affected by the 2x bonus.
 
 A robbery only counts loot that belongs to its own round. After arriving, the
 script waits `bagSettleTime` (1.5s) for the bag HUD to stop showing the
@@ -139,19 +145,36 @@ Two timers keep depleted servers from wasting a full farm cycle:
 Skips are recorded in the event log, for example
 `No loot at Club (cooldown, skipped)`.
 
-## Bank, Casino, and Club farm spots
+## Bank, Casino, Club, and Ship farm spots
 
-These three heists fill the bag automatically while the character stands on
-the marked payout spot. After the teleport, `core:waitForCash` calls
+These four heists fill the bag automatically while the character stands on the
+marked payout spot. After the teleport, `core:waitForCash` calls
 `core:holdPosition(root.CFrame)`, which re-applies the position on every
 `RunService.Stepped` frame for the whole farm, so gravity, physics, or server
 position correction cannot drag the character off the spot.
 
 Casino is the only one that needs an action: the four levers must be pushed to
 open the vault. The script fires them every `timing.leverRefire` (0.5s) until
-the bag starts growing, then stops and lets the game fill the bag. Bank and
-Club do no actions at all: the character stays put until the bag reaches its
-determined amount, then the script teleports to the collect point.
+the bag starts growing, then stops and lets the game fill the bag. Bank, Club,
+and Ship do no actions at all: the character stays put until the bag reaches
+its determined amount, then the script teleports to the collect point.
+
+## Ship
+
+`workspace.CargoBoat.ShipBody` must be docked at
+`2501.69653, 30.1412277, 278.305176` with the orientation
+`(-1, 0, 0, 0, 1, 0, 0, 0, -1)`. The position check allows 0.1 studs of grace
+on each axis, and the orientation check allows 0.01 of drift. The ship is only
+robbable when `workspace.CargoBoat.Robbable` is a `BoolValue` set to `true`.
+
+When both checks pass, the script teleports to `2504, 71, 380`, holds that
+position, and waits for the bag to reach `$4000`. If the ship is not docked or
+not robbable, the heist is skipped without marking it done, so a later check in
+the same cycle can still catch it.
+
+The ship is checked after Club and before the mini sweep that follows it, at
+its own turn in the order, and again before Casino and Bank. It never jumps
+ahead of Jewelry or Club.
 
 ## Another player joins
 
@@ -163,9 +186,9 @@ calls `core:abortHeist`, which:
 - releases the farm position lock, cancels any active tween, and disconnects
   the noclip listeners, so the bank/collect-point teleports cannot fight each
   other;
-- switches to Prisoners, parks at the criminal base (`settings.finalCFrame`),
-  and stays there until the server is solo again. Only the anti-AFK nudge runs
-  while it waits;
+- CFrame-teleports to the criminal base (`settings.finalCFrame`) and locks the
+  position, without switching teams or forcing a respawn, and stays there
+  until the server is solo again. Only the anti-AFK nudge runs while it waits;
 - returns `false` so the heist loop unwinds without collecting again.
 
 `Main.lua` sees the abort, skips the rest of that robbery, and continues with
@@ -203,7 +226,7 @@ server is solo again. Settings live in `Shared.settings.miniHeists`.
 
 A single `PivotTo` can be undone a frame later by server position correction or
 physics, which is why teleports sometimes slid off the destination. Every
-travel, pivot, collect, and mini-heist teleport now also registers its target
+travel, base, pivot, and mini-heist teleport now also registers its target
 with `core:enforcePosition(targetCFrame)`. While the lock is active, a
 `RunService.Stepped` connection re-applies that CFrame and zeroes the root's
 linear and angular velocity every physics step.
@@ -213,7 +236,10 @@ never blocked:
 
 - `movement.teleportLockTime` (0.6s) — how long the target is re-applied.
 - `core:holdPosition(cframe)` extends the same lock for the whole farm
-  (`maxFarmSeconds`); Bank, Casino, and Club use it so the bag keeps filling.
+  (`maxFarmSeconds`); Bank, Casino, Club, and Ship use it so the bag keeps
+  filling.
+- The collect base teleport holds `settings.finalCFrame` for the collect wait
+  plus 0.25s, and the idle loop refreshes the same lock every tick.
 - A newer teleport replaces the target and restarts the timer.
 - `core:releasePosition()` clears it early; the Jewelry vent calls this so the
   temporary vent-trigger CFrame is not overwritten.
@@ -228,12 +254,14 @@ The collect step no longer sleeps a fixed 1.5s at the criminal base.
 service's `Data Ping`). `Core:getBaseWait()` waits one round trip plus a 100ms
 buffer, clamped to 0.1-1.0s, for parking and station timing. The collect step
 uses `Core:getCollectWait()` instead, which waits the live ping plus 300ms so
-a late payout packet cannot be skipped. The server pays out when it registers
-the player at the base, so the next robbery starts as soon as that wait
-finishes. Per-robbery stats use the increase of the total cash HUD across the
-collect wait, capped at the heist's maximum. A fresh bag already sitting at
-that maximum is recorded as the full payout even if the total HUD has not
-updated yet; the bag growth measured during the heist is the fallback.
+a late payout packet cannot be skipped. The collect teleport is a direct CFrame
+move (`core:teleportToBase`) with the position lock held through that wait; it
+does not switch to Prisoners. The server pays out when it registers the player
+at the base, so the next robbery starts as soon as the wait finishes.
+Per-robbery stats use the increase of the total cash HUD across the collect
+wait, capped at the heist's maximum. A fresh bag already sitting at that
+maximum is recorded as the full payout even if the total HUD has not updated
+yet; the bag growth measured during the heist is the fallback.
 
 The same live wait is used before each mini-heist fire. The Jewelry vent is
 fully event-driven: `workspace.JewelryStore.JewelryVent.Vent.Break` is watched
@@ -421,7 +449,8 @@ If the repo or folder moves, update `baseUrl` at the top of `Main.lua`.
 - `src/Stats.lua` — runtime stats and local persistence
 - `src/Performance.lua` — automatic performance boost (3D rendering stays on)
 - `src/robberies/MiniHeists.lua` — fast sweep of the map cash pickups after each robbery
-- Robbery order lives in `Shared.settings.robberyOrder`
+- Robbery order lives in `Shared.settings.robberyOrder`; Ship sits between
+  Club and Casino and is also checked before Bank/Casino and mini sweeps
 
 ### Adding a robbery
 
@@ -462,7 +491,8 @@ Then add `"Example"` to `Shared.settings.robberyOrder`.
 | `core:travel(destination, isLocked, label)` | respawn via Prisoners if needed, noclip teleport |
 | `core:enforcePosition(cframe, duration)` | re-apply a teleport target on `RunService.Stepped` |
 | `core:releasePosition()` | clear the active teleport lock |
-| `core:collect(label)` | teleport to the criminal base, wait ping + 300ms, record the real payout |
+| `core:collect(label)` | CFrame-teleport to the criminal base, wait ping + 300ms, record the real payout |
+| `core:teleportToBase(label)` | direct CFrame base teleport with a position lock |
 | `core:getPing()` | live round-trip time in seconds (Player API, Stats fallback) |
 | `core:getBaseWait()` | ping plus a 100ms buffer, clamped to 0.1-1.0s |
 | `core:getCollectWait()` | ping plus a 300ms buffer for the collect payout |

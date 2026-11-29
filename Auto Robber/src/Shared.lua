@@ -31,7 +31,8 @@ Shared.services = {
 }
 
 Shared.settings = {
-	robberyOrder = { "Jewelry", "Club", "Casino", "Bank" },
+	-- Ship is checked before Casino, Bank, and mini-heist sweeps when docked.
+	robberyOrder = { "Jewelry", "Club", "Ship", "Casino", "Bank" },
 	finalCFrame = CFrame.new(2137, 26, 363),
 
 	movement = {

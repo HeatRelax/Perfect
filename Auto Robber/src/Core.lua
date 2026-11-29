@@ -1247,7 +1247,7 @@ function Core:stopAllNoclip()
 end
 
 -- Park at the criminal base. Called once when an idle starts and again on
--- every idle tick so a respawn or a physics nudge cannot leave the character
+-- every idle tick so physics or server correction cannot leave the character
 -- somewhere else while another player is in the server.
 function Core:parkAtBase()
 	local character = self.shared.getCharacter()
@@ -1260,14 +1260,41 @@ function Core:parkAtBase()
 		return
 	end
 
+	local base = self.settings.finalCFrame
 	local snapDistance = self.settings.idle.snapDistance or 5
-	if (root.Position - self.settings.finalCFrame.Position).Magnitude <= snapDistance then
-		return
+	if (root.Position - base.Position).Magnitude > snapDistance then
+		character:PivotTo(base)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
 	end
 
-	character:PivotTo(self.settings.finalCFrame)
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
+	-- Keep re-applying the exact base CFrame while idling. The timer is
+	-- refreshed on every idle tick, so server correction cannot drift it.
+	self:enforcePosition(base, self.settings.movement.teleportLockTime)
+end
+
+-- Direct CFrame teleport to the criminal base. This deliberately avoids the
+-- Prisoners team switch and respawn used by travel: the character is moved in
+-- place and the base CFrame is locked through the collect wait.
+function Core:teleportToBase(label)
+	if label then
+		self:setStep(label)
+	end
+	if not self:guard(nil) then
+		return false
+	end
+
+	local character = self.shared.getCharacter()
+	if not character then
+		warn("Character not found for base teleport")
+		return false
+	end
+
+	local base = self.settings.finalCFrame
+	local hold = math.max(self:getCollectWait() + 0.25, 1)
+	character:PivotTo(base)
+	self:enforcePosition(base, hold)
+	return true
 end
 
 -- Stop every movement writer and hold the character at the base until the
@@ -1289,9 +1316,8 @@ function Core:idleAtBase(isLocked, robberyName)
 
 	self:setStep(robberyName and (robberyName .. " aborted - idling...")
 		or "Player in server - idling...")
-	pcall(function()
-		self:setTeamToPrisoners()
-	end)
+	-- No team switch here. The character is already alive and is held at the
+	-- base by the CFrame lock; switching to Prisoners would force a respawn.
 	task.wait(0.5)
 	self:parkAtBase()
 	task.wait(self:getBaseWait())
@@ -2350,7 +2376,7 @@ function Core:collect(label)
 		cashBefore = self.stats:getCash()
 	end
 
-	if not self:pivot(self.settings.finalCFrame, nil, label) then
+	if not self:teleportToBase(label) then
 		if self.state.aborted then
 			return false
 		end

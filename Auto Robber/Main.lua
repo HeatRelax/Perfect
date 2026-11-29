@@ -189,15 +189,52 @@ local function runRobbery(robbery)
 	return core:consumeAbort()
 end
 
+local function findRobbery(name)
+	for _, robbery in ipairs(robberies) do
+		if robbery.name == name then
+			return robbery
+		end
+	end
+end
+
+local Ship = findRobbery("Ship")
+
+-- The ship is time-limited, but it does not jump ahead of Jewelry or Club.
+-- It is checked after Club and before Casino/Bank, plus before any mini sweep
+-- that would otherwise run before those heists.
+local function runShipPriority()
+	if not Ship or core:isRobberyDone(Ship.name) then
+		return true
+	end
+	return runRobbery(Ship)
+end
+
 -- Mini heists are always the first sweep of a fresh cycle, before Jewelry.
 if not MiniHeists.run(core) then
 	return
 end
 
-for _, robbery in ipairs(robberies) do
+for index, robbery in ipairs(robberies) do
+	-- Catch the ship if it docked after its turn but before Casino/Bank.
+	if robbery.name == "Casino" or robbery.name == "Bank" then
+		if not runShipPriority() then
+			return
+		end
+	end
+
 	if not runRobbery(robbery) then
 		return
 	end
+
+	local nextRobbery = robberies[index + 1]
+	if nextRobbery and (nextRobbery.name == "Ship"
+		or nextRobbery.name == "Casino"
+		or nextRobbery.name == "Bank") then
+		if not runShipPriority() then
+			return
+		end
+	end
+
 	if not MiniHeists.run(core) then
 		return
 	end
