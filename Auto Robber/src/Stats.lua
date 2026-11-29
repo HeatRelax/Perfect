@@ -8,7 +8,7 @@
 local Stats = {}
 Stats.__index = Stats
 
-local STATE_VERSION = 1
+local STATE_VERSION = 2
 local httpService = game:GetService("HttpService")
 
 local function getEnv()
@@ -144,6 +144,67 @@ local function defaultRun()
 	}
 end
 
+local function defaultServerSession(now)
+	now = now or os.time()
+	return {
+		number = 0,
+		startedAt = now,
+		runtime = 0,
+		cashStart = nil,
+		cashGained = 0,
+		cashLost = 0,
+		robberies = 0,
+		robberyFailures = 0,
+		totalRobberyCash = 0,
+		idleSeconds = 0,
+		placeId = game.PlaceId,
+		jobId = game.JobId or "",
+	}
+end
+
+local function defaultSession(now)
+	now = now or os.time()
+	return {
+		id = tostring(now) .. "-" .. tostring(math.random(100000, 999999)),
+		number = 0,
+		startedAt = now,
+		lastSeenAt = now,
+		runtime = 0,
+		cashStart = nil,
+		cashGained = 0,
+		cashLost = 0,
+		rejoins = 0,
+		rejoinReasons = {},
+		disconnects = 0,
+		disconnectReasons = {},
+		reconnectAttempts = 0,
+		reconnectTeleports = 0,
+		reconnectFailures = 0,
+		servers = 0,
+		lastPlaceId = 0,
+		lastJobId = "",
+		robberies = 0,
+		robberyCounts = {},
+		robberyCash = {},
+		robberyTimes = {},
+		robberyFailures = 0,
+		totalRobberyCash = 0,
+		idleSeconds = 0,
+		idleEvents = 0,
+		playersJoined = 0,
+		playerSeconds = 0,
+		playersSeen = {},
+		peakServerSize = 0,
+		bestServerCash = 0,
+		bestServerAt = 0,
+		bestServerNumber = 0,
+		currentServer = nil,
+		resumed = false,
+		events = {},
+		lastTick = os.clock(),
+	}
+end
+
 local function defaultState()
 	return {
 		version = STATE_VERSION,
@@ -180,6 +241,8 @@ local function defaultState()
 		lastSession = nil,
 		lastRun = nil,
 		lastDisconnect = nil,
+		sessionCount = 0,
+		activeSession = nil,
 		run = defaultRun(),
 		pendingRejoin = false,
 		pendingRejoinAt = 0,
@@ -209,6 +272,44 @@ local function normalizeRun(run)
 	return run
 end
 
+local function normalizeServerSession(server)
+	local defaults = defaultServerSession()
+	if type(server) ~= "table" then
+		return defaults
+	end
+	ensureDefaults(server, defaults)
+	return server
+end
+
+local function normalizeSession(session)
+	local defaults = defaultSession()
+	if type(session) ~= "table" then
+		return defaults
+	end
+	ensureDefaults(session, defaults)
+	for _, key in ipairs({
+		"rejoinReasons",
+		"disconnectReasons",
+		"robberyCounts",
+		"robberyCash",
+		"robberyTimes",
+		"playersSeen",
+		"events",
+	}) do
+		if type(session[key]) ~= "table" then
+			session[key] = {}
+		end
+	end
+	if type(session.currentServer) == "table" then
+		session.currentServer = normalizeServerSession(session.currentServer)
+	else
+		session.currentServer = nil
+	end
+	-- os.clock() is process-local; a stored tick is meaningless after a hop.
+	session.lastTick = os.clock()
+	return session
+end
+
 local function normalizeState(state)
 	local defaults = defaultState()
 	if type(state) ~= "table" then
@@ -218,6 +319,12 @@ local function normalizeState(state)
 	-- Older builds stored report timestamps; drop them on load.
 	state.lastReportAt = nil
 	state.run = normalizeRun(state.run)
+	state.sessionCount = math.max(0, int(state.sessionCount))
+	if type(state.activeSession) == "table" then
+		state.activeSession = normalizeSession(state.activeSession)
+	else
+		state.activeSession = nil
+	end
 	for _, key in ipairs({
 		"rejoinReasons",
 		"disconnectReasons",
@@ -311,38 +418,6 @@ local function savePersistentState(state)
 	writeJsonFile(stateFile(), state)
 end
 
-local function newSession()
-	return {
-		startedAt = os.time(),
-		runtime = 0,
-		lastTick = os.clock(),
-		cashStart = nil,
-		cashGained = 0,
-		cashLost = 0,
-		rejoins = 0,
-		rejoinReasons = {},
-		disconnects = 0,
-		disconnectReasons = {},
-		reconnectAttempts = 0,
-		reconnectTeleports = 0,
-		reconnectFailures = 0,
-		robberies = 0,
-		robberyCounts = {},
-		robberyCash = {},
-		robberyTimes = {},
-		robberyFailures = 0,
-		totalRobberyCash = 0,
-		idleSeconds = 0,
-		idleEvents = 0,
-		playersJoined = 0,
-		playerSeconds = 0,
-		playersSeen = {},
-		peakServerSize = 0,
-		events = {},
-		continued = false,
-	}
-end
-
 function Stats.new(shared)
 	local self = setmetatable({}, Stats)
 	self.shared = shared
@@ -366,11 +441,11 @@ function Stats.new(shared)
 	end
 
 	self.state = loadPersistentState()
-	self.session = newSession()
 	self.createdAtClock = os.clock()
-	self.session.lastTick = self.createdAtClock
 	self.lastPersistAt = self.createdAtClock
+	self.runContinued = false
 	self:beginRun()
+	self:beginSession()
 	self.cash = tonumber(self.run.lastCash) or 0
 
 	if env then
@@ -390,7 +465,7 @@ function Stats:beginRun()
 
 	if pending and type(self.state.run) == "table" and self.state.run.id then
 		self.run = self.state.run
-		self.session.continued = true
+		self.runContinued = true
 	else
 		if type(self.state.run) == "table" and (tonumber(self.state.run.sessions) or 0) > 0 then
 			self.state.lastRun = self:summarizeRun(self.state.run)
@@ -402,7 +477,7 @@ function Stats:beginRun()
 		end
 		self.state.run = defaultRun()
 		self.run = self.state.run
-		self.session.continued = false
+		self.runContinued = false
 	end
 
 	self.state.totalSessions = (tonumber(self.state.totalSessions) or 0) + 1
@@ -411,6 +486,79 @@ function Stats:beginRun()
 		self.state.firstRunAt = now
 	end
 	self.state.updatedAt = now
+end
+
+-- A session spans server hops and re-executions, unlike a run, which is tied
+-- to the rejoin flow. The persisted heartbeat is what lets a fresh execution
+-- decide whether it continues the previous session or starts a new one.
+function Stats:beginSession()
+	local now = os.time()
+	local window = tonumber(self.settings.sessionResumeWindow) or 900
+	local saved = self.state.activeSession
+	local resumable = type(saved) == "table"
+		and (tonumber(saved.startedAt) or 0) > 0
+		and (now - (tonumber(saved.lastSeenAt) or 0)) <= window
+
+	if resumable then
+		self.session = normalizeSession(saved)
+		self.session.resumed = true
+	else
+		if type(saved) == "table" and (tonumber(saved.runtime) or 0) > 0 then
+			self.state.lastSession = self:summarizeSession(saved)
+			local cash = tonumber(saved.cashGained) or 0
+			if cash > (tonumber(self.state.bestSessionCash) or 0) then
+				self.state.bestSessionCash = cash
+				self.state.bestSessionAt = saved.startedAt or now
+			end
+		end
+		self.state.sessionCount = (tonumber(self.state.sessionCount) or 0) + 1
+		self.session = defaultSession(now)
+		self.session.number = self.state.sessionCount
+		self.session.resumed = false
+	end
+
+	if (tonumber(self.session.number) or 0) <= 0 then
+		self.session.number = math.max(tonumber(self.state.sessionCount) or 0, 1)
+	end
+	self.state.sessionCount = math.max(
+		tonumber(self.state.sessionCount) or 0,
+		tonumber(self.session.number) or 1
+	)
+
+	local jobId = game.JobId or ""
+	local sameServer = false
+	if resumable and (tonumber(self.session.lastPlaceId) or 0) == game.PlaceId then
+		if jobId ~= "" then
+			sameServer = tostring(self.session.lastJobId or "") == jobId
+		else
+			-- Studio has no JobId. A quick re-execution is still the same
+			-- server; anything older is treated as a hop.
+			sameServer = (now - (tonumber(self.session.lastSeenAt) or 0)) <= 120
+		end
+		sameServer = sameServer and type(self.session.currentServer) == "table"
+	end
+
+	if sameServer then
+		self.session.currentServer = normalizeServerSession(self.session.currentServer)
+	else
+		if resumable then
+			self.session.servers = (tonumber(self.session.servers) or 0) + 1
+		else
+			self.session.servers = 1
+		end
+		self.session.currentServer = defaultServerSession(now)
+	end
+
+	self.session.servers = math.max(tonumber(self.session.servers) or 0, 1)
+	self.session.currentServer.number = math.max(
+		tonumber(self.session.currentServer.number) or 0,
+		self.session.servers
+	)
+	self.session.lastPlaceId = game.PlaceId
+	self.session.lastJobId = jobId
+	self.session.lastSeenAt = now
+	self.session.lastTick = os.clock()
+	self.state.activeSession = self.session
 end
 
 function Stats:summarizeRun(run)
@@ -437,38 +585,49 @@ function Stats:summarizeRun(run)
 	}
 end
 
-function Stats:summarizeSession()
+function Stats:summarizeSession(session)
+	session = session or self.session
 	return {
-		startedAt = self.session.startedAt,
-		runtime = self.session.runtime,
-		cashGained = self.session.cashGained,
-		cashLost = self.session.cashLost,
-		rejoins = self.session.rejoins,
-		disconnects = self.session.disconnects,
-		reconnectAttempts = self.session.reconnectAttempts,
-		reconnectTeleports = self.session.reconnectTeleports,
-		reconnectFailures = self.session.reconnectFailures,
-		robberies = self.session.robberies,
-		robberyFailures = self.session.robberyFailures,
-		totalRobberyCash = self.session.totalRobberyCash,
-		idleSeconds = self.session.idleSeconds,
-		idleEvents = self.session.idleEvents,
-		playersJoined = self.session.playersJoined,
-		playerSeconds = self.session.playerSeconds,
-		peakServerSize = self.session.peakServerSize,
+		number = session.number,
+		startedAt = session.startedAt,
+		runtime = session.runtime,
+		servers = session.servers,
+		cashGained = session.cashGained,
+		cashLost = session.cashLost,
+		bestServerCash = session.bestServerCash,
+		bestServerNumber = session.bestServerNumber,
+		rejoins = session.rejoins,
+		disconnects = session.disconnects,
+		reconnectAttempts = session.reconnectAttempts,
+		reconnectTeleports = session.reconnectTeleports,
+		reconnectFailures = session.reconnectFailures,
+		robberies = session.robberies,
+		robberyFailures = session.robberyFailures,
+		totalRobberyCash = session.totalRobberyCash,
+		idleSeconds = session.idleSeconds,
+		idleEvents = session.idleEvents,
+		playersJoined = session.playersJoined,
+		playerSeconds = session.playerSeconds,
+		peakServerSize = session.peakServerSize,
 	}
 end
 
 function Stats:finalizeSession()
-	self.state.lastSession = self:summarizeSession()
+	self.state.activeSession = self.session
+	self.session.lastSeenAt = os.time()
 end
 
 function Stats:saveState()
 	if self.stopped then
 		return
 	end
-	self.state.updatedAt = os.time()
+	local now = os.time()
+	self.state.updatedAt = now
 	self.state.run.lastCash = self.cash
+	if self.session then
+		self.session.lastSeenAt = now
+		self.state.activeSession = self.session
+	end
 	savePersistentState(self.state)
 end
 
@@ -696,6 +855,10 @@ function Stats:updateCash()
 		if self.run.cashStart == nil then
 			self.run.cashStart = value
 		end
+		local server = self.session.currentServer
+		if server and server.cashStart == nil then
+			server.cashStart = value
+		end
 		return
 	end
 
@@ -704,10 +867,23 @@ function Stats:updateCash()
 		self.session.cashGained += delta
 		self.run.cashGained += delta
 		self.state.totalCashGained += delta
+		local server = self.session.currentServer
+		if server then
+			server.cashGained = (tonumber(server.cashGained) or 0) + delta
+			if server.cashGained > (tonumber(self.session.bestServerCash) or 0) then
+				self.session.bestServerCash = server.cashGained
+				self.session.bestServerAt = server.startedAt
+				self.session.bestServerNumber = server.number
+			end
+		end
 	elseif delta < 0 then
 		self.session.cashLost += -delta
 		self.run.cashLost += -delta
 		self.state.totalCashLost += -delta
+		local server = self.session.currentServer
+		if server then
+			server.cashLost = (tonumber(server.cashLost) or 0) + (-delta)
+		end
 	end
 
 	self.lastCash = value
@@ -746,6 +922,10 @@ function Stats:endIdle()
 	self.session.idleEvents += 1
 	self.run.idleEvents += 1
 	self.state.idleEvents += 1
+	local server = self.session.currentServer
+	if server then
+		server.idleSeconds = (tonumber(server.idleSeconds) or 0) + duration
+	end
 end
 
 function Stats:recordRejoin(reason)
@@ -845,6 +1025,12 @@ function Stats:recordRobbery(name, cash, duration)
 	self.run.totalRobberyCash += cash
 	self.state.totalRobberyCash += cash
 
+	local server = self.session.currentServer
+	if server then
+		server.robberies = (tonumber(server.robberies) or 0) + 1
+		server.totalRobberyCash = (tonumber(server.totalRobberyCash) or 0) + cash
+	end
+
 	if cash > (tonumber(self.state.bestRobbery.cash) or 0) then
 		self.state.bestRobbery = {
 			name = name,
@@ -866,6 +1052,10 @@ function Stats:recordRobberyFailure(name, reason)
 	self.session.robberyFailures += 1
 	self.run.robberyFailures += 1
 	self.state.robberyFailures += 1
+	local server = self.session.currentServer
+	if server then
+		server.robberyFailures = (tonumber(server.robberyFailures) or 0) + 1
+	end
 	self:recordEvent(string.format("Robbery failed: %s (%s)", name, tostring(reason or "?")))
 end
 
@@ -908,8 +1098,44 @@ function Stats:getSnapshot()
 	local totalRobberyCash = tonumber(self.state.totalRobberyCash) or 0
 	local totalSessions = math.max(tonumber(self.state.totalSessions) or 1, 1)
 
+	local server = self.session.currentServer
+	local serverRuntime = (server and (tonumber(server.runtime) or 0) or 0) + partial
+	local sessionWallSeconds = math.max(
+		0,
+		os.time() - (tonumber(self.session.startedAt) or os.time())
+	)
+	local sessionServers = math.max(tonumber(self.session.servers) or 0, 1)
+	local sessionCashGained = tonumber(self.session.cashGained) or 0
+	local sessionIdleSeconds = tonumber(self.session.idleSeconds) or 0
+	local sessionPeakServerSize = math.max(
+		tonumber(self.session.peakServerSize) or 0,
+		#self.services.players:GetPlayers()
+	)
+
 	return {
 		sessionRuntime = sessionRuntime,
+		sessionWallSeconds = sessionWallSeconds,
+		sessionNumber = tonumber(self.session.number) or 1,
+		sessionResumed = self.session.resumed == true,
+		sessionId = self.session.id,
+		sessionStartedAt = tonumber(self.session.startedAt) or os.time(),
+		sessionServers = sessionServers,
+		sessionCashPerServer = sessionCashGained / sessionServers,
+		sessionBestServerCash = tonumber(self.session.bestServerCash) or 0,
+		sessionBestServerNumber = tonumber(self.session.bestServerNumber) or 0,
+		sessionRobberies = tonumber(self.session.robberies) or 0,
+		sessionRobberyCash = tonumber(self.session.totalRobberyCash) or 0,
+		sessionRobberyFailures = tonumber(self.session.robberyFailures) or 0,
+		sessionIdleSeconds = sessionIdleSeconds,
+		sessionIdlePercent = sessionIdleSeconds / math.max(sessionRuntime, 1) * 100,
+		sessionPlayersJoined = tonumber(self.session.playersJoined) or 0,
+		sessionPeakServerSize = sessionPeakServerSize,
+		serverNumber = server and (tonumber(server.number) or sessionServers) or sessionServers,
+		serverRuntime = serverRuntime,
+		serverCash = server and (tonumber(server.cashGained) or 0) or 0,
+		serverCashLost = server and (tonumber(server.cashLost) or 0) or 0,
+		serverCashPerHour = perHour(server and server.cashGained or 0, serverRuntime),
+		serverRobberies = server and (tonumber(server.robberies) or 0) or 0,
 		runRuntime = runRuntime,
 		totalRuntime = totalRuntime,
 		sessionPlayerSeconds = (tonumber(self.session.playerSeconds) or 0) + activeSeconds,
@@ -922,13 +1148,13 @@ function Stats:getSnapshot()
 		cash = cash,
 		sessionNet = sessionNet,
 		runNet = runNet,
-		sessionCashGained = tonumber(self.session.cashGained) or 0,
+		sessionCashGained = sessionCashGained,
 		sessionCashLost = tonumber(self.session.cashLost) or 0,
 		runCashGained = tonumber(self.run.cashGained) or 0,
 		runCashLost = tonumber(self.run.cashLost) or 0,
 		totalCashGained = tonumber(self.state.totalCashGained) or 0,
 		totalCashLost = tonumber(self.state.totalCashLost) or 0,
-		sessionCashPerHour = perHour(self.session.cashGained, sessionRuntime),
+		sessionCashPerHour = perHour(sessionCashGained, sessionRuntime),
 		runCashPerHour = perHour(self.run.cashGained, runRuntime),
 		totalCashPerHour = perHour(self.state.totalCashGained, totalRuntime),
 		averagePerSession = (tonumber(self.state.totalCashGained) or 0) / totalSessions,
@@ -964,6 +1190,11 @@ function Stats:startRuntimeLoop()
 			self.session.runtime += delta
 			self.run.runtime += delta
 			self.state.totalRuntime += delta
+			if self.session.currentServer then
+				self.session.currentServer.runtime =
+					(tonumber(self.session.currentServer.runtime) or 0) + delta
+			end
+			self.session.lastSeenAt = os.time()
 
 			self:updateCash()
 			self:syncActive()

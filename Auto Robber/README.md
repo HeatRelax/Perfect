@@ -19,11 +19,30 @@ src/
 
 ## HUD
 
-The overlay shows the live cash, level, XP, and current step. Cash is expanded
-and comma-formatted, so both `$10342575` and `$10M` display as an exact amount
-such as `$10,342,575`. The overlay uses the total balance
-(`CashHUD.Cash.Amount`); robbery completion watches the cash bag
-(`CashBagHUD.Cash.Amount`) while it is visible.
+The overlay shows the live cash, level, XP, and current step, plus a session
+block above them. Cash is expanded and comma-formatted, so both `$10342575`
+and `$10M` display as an exact amount such as `$10,342,575`. The overlay uses
+the total balance (`CashHUD.Cash.Amount`); robbery completion watches the cash
+bag (`CashBagHUD.Cash.Amount`) while it is visible.
+
+The session block survives server hops and re-executions:
+
+- `Session #N` — the persisted session number; `new` on its first execution,
+  `resumed` after a hop or re-execution.
+- `Session earned` — total cash gained during the session.
+- `Session /hr` — session cash divided by active runtime.
+- `Avg/server` — session cash divided by the number of servers visited.
+- `This server` / `Server /hr` — cash gained and rate in the current server.
+- `Heist cash` — cash from the four main robberies; mini heists are included
+  in the session total but not in this line.
+- `Elapsed` / `Active` — wall-clock time since the session started and time the
+  script actually ran. Offline gaps between hops are excluded from `Active`.
+- `Servers` / `Heists` — servers visited and main robberies completed.
+- `Best (#N)` — the best single-server cash total in the session.
+- `Idle` / `Peak` — share of active time spent waiting for other players and
+  the largest server seen.
+- `Players` — players in the server now and unique other players seen during
+  the session.
 
 Below the stats panel, a player list shows every player in the server. Each
 name is colored with that player's team color; players without a team appear
@@ -255,19 +274,39 @@ overlay. It records:
 
 - session, run, and all-time runtime;
 - current cash, cash gained/lost, net change, and cash per hour;
-- total cash gained, average per session, and average per robbery;
-- sessions, rejoins (with reasons), disconnects, and reconnect attempts;
+- total cash gained, average per session, average per server, and average per
+  robbery;
+- sessions, servers visited, rejoins (with reasons), disconnects, and
+  reconnect attempts;
 - robberies completed, per-hour rate, failures, breakdown, and earnings;
 - mini heist sweeps, with pickups collected and cash gained;
 - idle time while other players are in the server;
 - unique players seen, join events, peak server size, and total player time;
-- best session, best run, previous session/run, and recent events.
+- best session, best run, previous session/run, best server, and recent events.
 
 Stats persist across rejoins through `getgenv` and a local JSON file named
-`MadCityAutoRobberStats_<PlaceId>.json` in the executor workspace. A rejoin
-continues the same run; a fresh execution starts a new run. Progress is saved
-every 30 seconds (`Shared.settings.stats.persistInterval`) and before
-intentional rejoins, disconnect recovery, and shutdown.
+`MadCityAutoRobberStats_<PlaceId>.json` in the executor workspace.
+
+A session is broader than a run. The run follows the intentional rejoin flow
+and resets when a fresh execution is not a rejoin. A session keeps its
+`startedAt`, cash, runtime, server count, heists, and player stats across server
+hops and manual re-executions. Every save writes a heartbeat
+(`activeSession.lastSeenAt`). If a new execution sees a heartbeat within
+`Shared.settings.stats.sessionResumeWindow` (900s), it resumes the session and
+increments the server count when `game.JobId` changed; re-executing in the same
+server does not count as a new server. Older than that window, the previous
+session is summarized into `lastSession` and a new session starts.
+
+`Active` runtime is accumulated while the script is running, so it does not
+include the offline gap between a hop and the next execution. `Elapsed` is the
+wall-clock time since the session began and does include those gaps. Cash per
+hour uses active runtime, which makes it a better farming-rate measure.
+
+To force a fresh session, delete `MadCityAutoRobberStats_<PlaceId>.json` or
+wait longer than `sessionResumeWindow` before the next execution.
+
+Progress is saved every 30 seconds (`Shared.settings.stats.persistInterval`)
+and before intentional rejoins, disconnect recovery, and shutdown.
 
 Useful commands:
 
@@ -275,6 +314,13 @@ Useful commands:
 getgenv().MadCityAutoRobberStats:GetSnapshot()  -- raw stats table
 getgenv().MadCityAutoRobberStats:Stop()         -- stop tracking and save
 ```
+
+`GetSnapshot()` includes the session fields used by the overlay:
+`sessionNumber`, `sessionResumed`, `sessionWallSeconds`, `sessionRuntime`,
+`sessionServers`, `sessionCashGained`, `sessionCashPerHour`,
+`sessionCashPerServer`, `serverCash`, `serverCashPerHour`, `sessionRobberies`,
+`sessionRobberyCash`, `sessionIdlePercent`, `sessionPeakServerSize`,
+`sessionBestServerCash`, and `sessionUniquePlayers`.
 
 `MadCityAutoRobberStats_*.json` is in `.gitignore` and must never be committed.
 A missing or unwritable state file is logged and ignored; it never stops the

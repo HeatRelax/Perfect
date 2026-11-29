@@ -148,6 +148,11 @@ Shared.settings = {
 		persistInterval = 30,
 		maxEvents = 20,
 		resumeWindow = 600,
+
+		-- A session continues across server hops and re-executions. If no
+		-- heartbeat was saved for this many seconds, the next execution
+		-- starts a new session instead of continuing the old one.
+		sessionResumeWindow = 900,
 	},
 }
 
