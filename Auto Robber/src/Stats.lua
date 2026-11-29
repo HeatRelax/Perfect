@@ -1106,15 +1106,25 @@ function Stats:getSnapshot()
 	)
 	local sessionServers = math.max(tonumber(self.session.servers) or 0, 1)
 	local sessionCashGained = tonumber(self.session.cashGained) or 0
-	local sessionIdleSeconds = tonumber(self.session.idleSeconds) or 0
+	local idlePartial = self.idleStartedAt
+		and math.max(0, now - (tonumber(self.idleStartedAt) or now))
+		or 0
+	local sessionIdleSeconds = (tonumber(self.session.idleSeconds) or 0) + idlePartial
+	local sessionFarmingSeconds = math.max(sessionRuntime - sessionIdleSeconds, 0)
+	local sessionOfflineSeconds = math.max(sessionWallSeconds - sessionRuntime, 0)
 	local sessionPeakServerSize = math.max(
 		tonumber(self.session.peakServerSize) or 0,
 		#self.services.players:GetPlayers()
 	)
+	local serverIdleSeconds = server
+		and ((tonumber(server.idleSeconds) or 0) + idlePartial)
+		or 0
+	local serverFarmingSeconds = math.max(serverRuntime - serverIdleSeconds, 0)
 
 	return {
 		sessionRuntime = sessionRuntime,
 		sessionWallSeconds = sessionWallSeconds,
+		sessionOfflineSeconds = sessionOfflineSeconds,
 		sessionNumber = tonumber(self.session.number) or 1,
 		sessionResumed = self.session.resumed == true,
 		sessionId = self.session.id,
@@ -1127,7 +1137,12 @@ function Stats:getSnapshot()
 		sessionRobberyCash = tonumber(self.session.totalRobberyCash) or 0,
 		sessionRobberyFailures = tonumber(self.session.robberyFailures) or 0,
 		sessionIdleSeconds = sessionIdleSeconds,
-		sessionIdlePercent = sessionIdleSeconds / math.max(sessionRuntime, 1) * 100,
+		sessionIdlePercent = math.min(
+			100,
+			sessionIdleSeconds / math.max(sessionRuntime, 1) * 100
+		),
+		sessionFarmingSeconds = sessionFarmingSeconds,
+		sessionFarmingPerHour = perHour(sessionCashGained, sessionFarmingSeconds),
 		sessionPlayersJoined = tonumber(self.session.playersJoined) or 0,
 		sessionPeakServerSize = sessionPeakServerSize,
 		serverNumber = server and (tonumber(server.number) or sessionServers) or sessionServers,
@@ -1135,6 +1150,9 @@ function Stats:getSnapshot()
 		serverCash = server and (tonumber(server.cashGained) or 0) or 0,
 		serverCashLost = server and (tonumber(server.cashLost) or 0) or 0,
 		serverCashPerHour = perHour(server and server.cashGained or 0, serverRuntime),
+		serverIdleSeconds = serverIdleSeconds,
+		serverFarmingSeconds = serverFarmingSeconds,
+		serverFarmingPerHour = perHour(server and server.cashGained or 0, serverFarmingSeconds),
 		serverRobberies = server and (tonumber(server.robberies) or 0) or 0,
 		runRuntime = runRuntime,
 		totalRuntime = totalRuntime,

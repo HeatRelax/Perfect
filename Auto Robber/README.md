@@ -19,32 +19,36 @@ src/
 
 ## HUD
 
-The overlay shows the live cash, level, XP, and current step, plus a session
-block above them. Cash is expanded and comma-formatted, so both `$10342575`
-and `$10M` display as an exact amount such as `$10,342,575`. The overlay uses
-the total balance (`CashHUD.Cash.Amount`); robbery completion watches the cash
-bag (`CashBagHUD.Cash.Amount`) while it is visible.
+The left panel shows live cash, level, XP, and the current step. Cash is
+expanded and comma-formatted, so both `$10342575` and `$10M` display as an
+exact amount such as `$10,342,575`. It uses the total balance
+(`CashHUD.Cash.Amount`); robbery completion watches the cash bag
+(`CashBagHUD.Cash.Amount`) while it is visible.
 
-The session block survives server hops and re-executions:
+A second panel on the middle-right tracks the current session:
 
-- `Session #N` — the persisted session number; `new` on its first execution,
-  `resumed` after a hop or re-execution.
-- `Session earned` — total cash gained during the session.
-- `Session /hr` — session cash divided by active runtime.
-- `Avg/server` — session cash divided by the number of servers visited.
-- `This server` / `Server /hr` — cash gained and rate in the current server.
-- `Heist cash` — cash from the four main robberies; mini heists are included
-  in the session total but not in this line.
-- `Elapsed` / `Active` — wall-clock time since the session started and time the
-  script actually ran. Offline gaps between hops are excluded from `Active`.
-- `Servers` / `Heists` — servers visited and main robberies completed.
-- `Best (#N)` — the best single-server cash total in the session.
-- `Idle` / `Peak` — share of active time spent waiting for other players and
-  the largest server seen.
-- `Players` — players in the server now and unique other players seen during
-  the session.
+- `SESSION` header — wall-clock age since the session started. This includes
+  offline gaps between executions.
+- `Earned` — gross cash gained during the session.
+- `Net` — gross gains minus detected losses; shown after a loss.
+- `Per hour` — session cash divided by script runtime.
+- `Farm /hr` — session cash divided by productive time (runtime minus idle);
+  shown after a minute of idle time.
+- `Avg / server` — session cash divided by servers visited; shown after a hop.
+- `Servers` / `Best (#N)` — servers visited and the best single-server total;
+  shown after a hop.
+- `THIS SERVER (#N)` — cash, hourly rate, and (after a minute of idle) farming
+  rate for the current server.
+- `HEISTS` — main robberies completed, their cash, and failures (shown after a
+  failure).
+- `TIME` — `Runtime` (time the script ran), `Offline` (the gap between
+  executions, shown after 30 seconds), and `Idle` (time waiting in-server,
+  with its share of runtime).
 
-Below the stats panel, a player list shows every player in the server. Each
+`Runtime` excludes offline gaps; the session age in the header includes them.
+Rates use runtime, while `Farm /hr` excludes idle time.
+
+Below the left panel, a player list shows every player in the server. Each
 name is colored with that player's team color; players without a team appear
 gray. The list updates automatically as players join, leave, or change teams.
 
@@ -269,8 +273,8 @@ sweep` when those paths run.
 
 ## Stats
 
-The Auto Robber tracks a full run in the background and shows it in the stats
-overlay. It records:
+The Auto Robber tracks a full run in the background and shows it in the HUD
+panels. It records:
 
 - session, run, and all-time runtime;
 - current cash, cash gained/lost, net change, and cash per hour;
@@ -297,10 +301,11 @@ increments the server count when `game.JobId` changed; re-executing in the same
 server does not count as a new server. Older than that window, the previous
 session is summarized into `lastSession` and a new session starts.
 
-`Active` runtime is accumulated while the script is running, so it does not
-include the offline gap between a hop and the next execution. `Elapsed` is the
-wall-clock time since the session began and does include those gaps. Cash per
-hour uses active runtime, which makes it a better farming-rate measure.
+`Runtime` is accumulated while the script is running, so it does not include
+the offline gap between a hop and the next execution. The session age in the
+panel header is wall-clock time since the session began and does include those
+gaps. `Idle` is tracked while the script waits in-server. `Per hour` uses
+runtime, while `Farm /hr` excludes idle time from the denominator.
 
 To force a fresh session, clear the saved state before the next execution:
 `getgenv().MadCityAutoRobberStats_<PlaceId> = nil` and delete
@@ -320,10 +325,13 @@ getgenv().MadCityAutoRobberStats:Stop()         -- stop tracking and save
 
 `GetSnapshot()` includes the session fields used by the overlay:
 `sessionNumber`, `sessionResumed`, `sessionWallSeconds`, `sessionRuntime`,
-`sessionServers`, `sessionCashGained`, `sessionCashPerHour`,
-`sessionCashPerServer`, `serverCash`, `serverCashPerHour`, `sessionRobberies`,
-`sessionRobberyCash`, `sessionIdlePercent`, `sessionPeakServerSize`,
-`sessionBestServerCash`, and `sessionUniquePlayers`.
+`sessionOfflineSeconds`, `sessionServers`, `sessionCashGained`,
+`sessionCashLost`, `sessionCashPerHour`, `sessionCashPerServer`,
+`sessionFarmingSeconds`, `sessionFarmingPerHour`, `sessionRobberies`,
+`sessionRobberyCash`, `sessionRobberyFailures`, `sessionIdleSeconds`,
+`sessionIdlePercent`, `sessionBestServerCash`, `sessionBestServerNumber`,
+`serverNumber`, `serverCash`, `serverCashPerHour`, `serverIdleSeconds`, and
+`serverFarmingPerHour`.
 
 `MadCityAutoRobberStats_*.json` is in `.gitignore` and must never be committed.
 A missing or unwritable state file is logged and ignored; it never stops the

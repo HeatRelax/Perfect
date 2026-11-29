@@ -1813,6 +1813,260 @@ function Core:createPlayerListOverlay()
 	end)
 end
 
+function Core:createSessionOverlay()
+	local shared = self.shared
+	local coreGui = shared.services.coreGui
+
+	local existing = coreGui:FindFirstChild("HeistSessionOverlay")
+	if existing then
+		existing:Destroy()
+	end
+
+	local playerGui = shared.getPlayer():FindFirstChild("PlayerGui")
+	if playerGui and playerGui:FindFirstChild("HeistSessionOverlay") then
+		playerGui.HeistSessionOverlay:Destroy()
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "HeistSessionOverlay"
+	gui.DisplayOrder = 2147483647
+	attachOverlay(shared, gui)
+
+	local panel = Instance.new("Frame")
+	panel.Name = "Panel"
+	panel.AnchorPoint = Vector2.new(1, 0.5)
+	panel.Position = UDim2.new(1, -12, 0.5, 0)
+	panel.Size = UDim2.new(0, 270, 0, 0)
+	panel.AutomaticSize = Enum.AutomaticSize.Y
+	panel.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+	panel.BackgroundTransparency = 0.2
+	panel.BorderSizePixel = 0
+	panel.Parent = gui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = panel
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 9)
+	padding.PaddingBottom = UDim.new(0, 9)
+	padding.PaddingLeft = UDim.new(0, 11)
+	padding.PaddingRight = UDim.new(0, 11)
+	padding.Parent = panel
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 2)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = panel
+
+	local order = 0
+	local function nextOrder()
+		order += 1
+		return order
+	end
+
+	local function divider()
+		local line = Instance.new("Frame")
+		line.Name = "Divider"
+		line.LayoutOrder = nextOrder()
+		line.Size = UDim2.new(1, 0, 0, 1)
+		line.BackgroundColor3 = Color3.fromRGB(60, 62, 72)
+		line.BackgroundTransparency = 0.25
+		line.BorderSizePixel = 0
+		line.Parent = panel
+		return line
+	end
+
+	local function header(text)
+		local label = Instance.new("TextLabel")
+		label.Name = "Header"
+		label.LayoutOrder = nextOrder()
+		label.Size = UDim2.new(1, 0, 0, 15)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 11
+		label.TextColor3 = Color3.fromRGB(135, 140, 160)
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Text = text
+		label.Parent = panel
+		return label
+	end
+
+	local function row(name, valueColor)
+		local rowFrame = Instance.new("Frame")
+		rowFrame.Name = name
+		rowFrame.LayoutOrder = nextOrder()
+		rowFrame.Size = UDim2.new(1, 0, 0, 16)
+		rowFrame.BackgroundTransparency = 1
+		rowFrame.Parent = panel
+
+		local nameLabel = Instance.new("TextLabel")
+		nameLabel.Size = UDim2.new(0.52, 0, 1, 0)
+		nameLabel.BackgroundTransparency = 1
+		nameLabel.Font = Enum.Font.GothamMedium
+		nameLabel.TextSize = 12
+		nameLabel.TextColor3 = Color3.fromRGB(185, 190, 205)
+		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLabel.Text = name
+		nameLabel.Parent = rowFrame
+
+		local valueLabel = Instance.new("TextLabel")
+		valueLabel.Size = UDim2.new(0.48, 0, 1, 0)
+		valueLabel.Position = UDim2.new(0.52, 0, 0, 0)
+		valueLabel.BackgroundTransparency = 1
+		valueLabel.Font = Enum.Font.GothamSemibold
+		valueLabel.TextSize = 12
+		valueLabel.TextColor3 = valueColor or Color3.fromRGB(220, 225, 235)
+		valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+		valueLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		valueLabel.Text = "..."
+		valueLabel.Parent = rowFrame
+
+		return rowFrame, valueLabel, nameLabel
+	end
+
+	local titleFrame = Instance.new("Frame")
+	titleFrame.Name = "Title"
+	titleFrame.LayoutOrder = nextOrder()
+	titleFrame.Size = UDim2.new(1, 0, 0, 20)
+	titleFrame.BackgroundTransparency = 1
+	titleFrame.Parent = panel
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Size = UDim2.new(0.6, 0, 1, 0)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.TextSize = 13
+	titleLabel.TextColor3 = Color3.fromRGB(175, 170, 255)
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.Text = "SESSION"
+	titleLabel.Parent = titleFrame
+
+	local ageLabel = Instance.new("TextLabel")
+	ageLabel.Size = UDim2.new(0.4, 0, 1, 0)
+	ageLabel.Position = UDim2.new(0.6, 0, 0, 0)
+	ageLabel.BackgroundTransparency = 1
+	ageLabel.Font = Enum.Font.GothamMedium
+	ageLabel.TextSize = 11
+	ageLabel.TextColor3 = Color3.fromRGB(140, 145, 165)
+	ageLabel.TextXAlignment = Enum.TextXAlignment.Right
+	ageLabel.Text = "0s"
+	ageLabel.Parent = titleFrame
+
+	divider()
+
+	local _, earnedValue = row("Earned", Color3.fromRGB(120, 240, 150))
+	local netRow, netValue = row("Net", Color3.fromRGB(120, 240, 150))
+	local _, sessionRateValue = row("Per hour", Color3.fromRGB(120, 240, 150))
+	local farmRateRow, farmRateValue = row("Farm /hr", Color3.fromRGB(150, 230, 170))
+	local averageRow, averageValue = row("Avg / server", Color3.fromRGB(150, 230, 170))
+	local serverCountRow, serverCountValue = row("Servers")
+	local bestRow, bestValue, bestName = row("Best server", Color3.fromRGB(235, 210, 125))
+
+	divider()
+	local serverHeader = header("THIS SERVER (#1)")
+	local _, serverCashValue = row("Cash", Color3.fromRGB(120, 240, 150))
+	local _, serverRateValue = row("Per hour", Color3.fromRGB(120, 240, 150))
+	local serverFarmRow, serverFarmValue = row("Farm /hr", Color3.fromRGB(150, 230, 170))
+
+	divider()
+	header("HEISTS")
+	local _, heistCountValue = row("Completed")
+	local _, heistCashValue = row("Cash", Color3.fromRGB(235, 210, 125))
+	local heistFailRow, heistFailValue = row("Failed", Color3.fromRGB(235, 145, 145))
+
+	divider()
+	header("TIME")
+	local _, runtimeValue = row("Runtime")
+	local offlineRow, offlineValue = row("Offline")
+	local _, idleValue = row("Idle")
+
+	local function money(value)
+		value = math.max(0, math.floor((tonumber(value) or 0) + 0.5))
+		return "$" .. shared.formatNumber(value)
+	end
+
+	local function signedMoney(value)
+		value = math.floor((tonumber(value) or 0) + 0.5)
+		local sign = value < 0 and "-" or ""
+		return sign .. "$" .. shared.formatNumber(math.abs(value))
+	end
+
+	local function duration(seconds)
+		seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+		local days = math.floor(seconds / 86400)
+		local hours = math.floor((seconds % 86400) / 3600)
+		local minutes = math.floor((seconds % 3600) / 60)
+		local secs = seconds % 60
+		if days > 0 then
+			return string.format("%dd %dh %dm", days, hours, minutes)
+		elseif hours > 0 then
+			return string.format("%dh %dm %ds", hours, minutes, secs)
+		elseif minutes > 0 then
+			return string.format("%dm %ds", minutes, secs)
+		end
+		return string.format("%ds", secs)
+	end
+
+	local function update(snapshot)
+		if not gui.Parent then
+			attachOverlay(shared, gui)
+		end
+
+		local earned = tonumber(snapshot.sessionCashGained) or 0
+		local cashLost = tonumber(snapshot.sessionCashLost) or 0
+		local runtime = tonumber(snapshot.sessionRuntime) or 0
+		local idle = tonumber(snapshot.sessionIdleSeconds) or 0
+		local offline = tonumber(snapshot.sessionOfflineSeconds) or 0
+		local servers = tonumber(snapshot.sessionServers) or 1
+		local failures = tonumber(snapshot.sessionRobberyFailures) or 0
+		local serverIdle = tonumber(snapshot.serverIdleSeconds) or 0
+		local bestNumber = tonumber(snapshot.sessionBestServerNumber) or 0
+		local bestCash = tonumber(snapshot.sessionBestServerCash) or 0
+
+		ageLabel.Text = duration(snapshot.sessionWallSeconds)
+		earnedValue.Text = money(earned)
+		netRow.Visible = cashLost >= 1
+		netValue.Text = signedMoney(earned - cashLost)
+		sessionRateValue.Text = money(snapshot.sessionCashPerHour)
+		farmRateRow.Visible = idle >= 60
+		farmRateValue.Text = money(snapshot.sessionFarmingPerHour)
+		averageRow.Visible = servers > 1
+		averageValue.Text = money(snapshot.sessionCashPerServer)
+		serverCountRow.Visible = servers > 1
+		serverCountValue.Text = tostring(servers)
+		bestRow.Visible = servers > 1
+		bestName.Text = bestNumber > 0 and string.format("Best (#%d)", bestNumber) or "Best server"
+		bestValue.Text = money(bestCash)
+
+		serverHeader.Text = string.format(
+			"THIS SERVER (#%d)",
+			tonumber(snapshot.serverNumber) or 1
+		)
+		serverCashValue.Text = money(snapshot.serverCash)
+		serverRateValue.Text = money(snapshot.serverCashPerHour)
+		serverFarmRow.Visible = serverIdle >= 60
+		serverFarmValue.Text = money(snapshot.serverFarmingPerHour)
+
+		heistCountValue.Text = tostring(tonumber(snapshot.sessionRobberies) or 0)
+		heistCashValue.Text = money(snapshot.sessionRobberyCash)
+		heistFailRow.Visible = failures > 0
+		heistFailValue.Text = tostring(failures)
+
+		runtimeValue.Text = duration(runtime)
+		offlineRow.Visible = offline >= 30
+		offlineValue.Text = duration(offline)
+		idleValue.Text = string.format(
+			"%s (%.1f%%)",
+			duration(idle),
+			tonumber(snapshot.sessionIdlePercent) or 0
+		)
+	end
+
+	return update
+end
+
 function Core:createOverlay()
 	local shared = self.shared
 	local coreGui = shared.services.coreGui
@@ -1834,8 +2088,8 @@ function Core:createOverlay()
 
 	local frame = Instance.new("Frame")
 	frame.Name = "Panel"
-	frame.AnchorPoint = Vector2.new(0, 1)
-	frame.Position = UDim2.new(0, 12, 0.5, 56)
+	frame.AnchorPoint = Vector2.new(0, 0.5)
+	frame.Position = UDim2.new(0, 12, 0.5, 0)
 	frame.Size = UDim2.new(0, 235, 0, 0)
 	frame.AutomaticSize = Enum.AutomaticSize.Y
 	frame.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
@@ -1855,18 +2109,18 @@ function Core:createOverlay()
 	padding.Parent = frame
 
 	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 2)
+	layout.Padding = UDim.new(0, 4)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = frame
 
-	local function makeLabel(name, order, color, height, textSize, font)
+	local function makeLabel(name, order, color)
 		local label = Instance.new("TextLabel")
 		label.Name = name
 		label.LayoutOrder = order
-		label.Size = UDim2.new(1, 0, 0, height or 18)
+		label.Size = UDim2.new(1, 0, 0, 20)
 		label.BackgroundTransparency = 1
-		label.Font = font or Enum.Font.GothamSemibold
-		label.TextSize = textSize or 13
+		label.Font = Enum.Font.GothamSemibold
+		label.TextSize = 14
 		label.TextColor3 = color
 		label.TextXAlignment = Enum.TextXAlignment.Left
 		label.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1875,79 +2129,23 @@ function Core:createOverlay()
 		return label
 	end
 
-	local function money(value)
-		value = math.max(0, math.floor((tonumber(value) or 0) + 0.5))
-		return "$" .. shared.formatNumber(value)
-	end
-
-	local function duration(seconds)
-		seconds = math.max(0, math.floor(tonumber(seconds) or 0))
-		local days = math.floor(seconds / 86400)
-		local hours = math.floor((seconds % 86400) / 3600)
-		local minutes = math.floor((seconds % 3600) / 60)
-		local secs = seconds % 60
-		if days > 0 then
-			return string.format("%dd %dh %dm", days, hours, minutes)
-		elseif hours > 0 then
-			return string.format("%dh %dm %ds", hours, minutes, secs)
-		elseif minutes > 0 then
-			return string.format("%dm %ds", minutes, secs)
-		end
-		return string.format("%ds", secs)
-	end
-
-	local sessionHeader = makeLabel(
-		"Session",
-		1,
-		Color3.fromRGB(175, 170, 255),
-		18,
-		13,
-		Enum.Font.GothamBold
-	)
-	sessionHeader.Text = "Session: starting..."
-
-	local sessionCashLabel = makeLabel("SessionCash", 2, Color3.fromRGB(120, 240, 150), 16, 12)
-	sessionCashLabel.Text = "Session earned: $0"
-	local sessionRateLabel = makeLabel("SessionRate", 3, Color3.fromRGB(120, 240, 150), 16, 12)
-	sessionRateLabel.Text = "Session /hr: $0"
-	local sessionAverageLabel = makeLabel("SessionAverage", 4, Color3.fromRGB(150, 230, 170), 16, 12)
-	sessionAverageLabel.Text = "Avg/server: $0"
-	local serverCashLabel = makeLabel("ServerCash", 5, Color3.fromRGB(120, 240, 150), 16, 12)
-	serverCashLabel.Text = "This server: $0"
-	local serverRateLabel = makeLabel("ServerRate", 6, Color3.fromRGB(150, 230, 170), 16, 12)
-	serverRateLabel.Text = "Server /hr: $0"
-	local heistCashLabel = makeLabel("HeistCash", 7, Color3.fromRGB(235, 210, 125), 16, 12)
-	heistCashLabel.Text = "Heist cash: $0"
-	local elapsedLabel = makeLabel("Elapsed", 8, Color3.fromRGB(200, 205, 215), 16, 12, Enum.Font.GothamMedium)
-	elapsedLabel.Text = "Elapsed: 0s"
-	local activeLabel = makeLabel("Active", 9, Color3.fromRGB(200, 205, 215), 16, 12, Enum.Font.GothamMedium)
-	activeLabel.Text = "Active: 0s"
-	local serversLabel = makeLabel("Servers", 10, Color3.fromRGB(200, 205, 215), 16, 12, Enum.Font.GothamMedium)
-	serversLabel.Text = "Servers: 1 · Heists: 0"
-	local bestServerLabel = makeLabel("BestServer", 11, Color3.fromRGB(200, 205, 215), 16, 12, Enum.Font.GothamMedium)
-	bestServerLabel.Text = "Best server: $0"
-	local idleLabel = makeLabel("Idle", 12, Color3.fromRGB(200, 205, 215), 16, 12, Enum.Font.GothamMedium)
-	idleLabel.Text = "Idle: 0% · Peak: 1"
-	local playersLabel = makeLabel("Players", 13, Color3.fromRGB(200, 205, 215), 16, 12, Enum.Font.GothamMedium)
-	playersLabel.Text = "Players: 0 now · 0 seen"
-
-	local divider = Instance.new("Frame")
-	divider.Name = "Divider"
-	divider.LayoutOrder = 14
-	divider.Size = UDim2.new(1, 0, 0, 1)
-	divider.BackgroundColor3 = Color3.fromRGB(60, 62, 72)
-	divider.BackgroundTransparency = 0.25
-	divider.BorderSizePixel = 0
-	divider.Parent = frame
-
-	local cashLabel = makeLabel("Cash", 15, Color3.fromRGB(120, 240, 150), 18, 14)
-	local levelLabel = makeLabel("Level", 16, Color3.fromRGB(140, 195, 255), 18, 14)
-	local xpLabel = makeLabel("XP", 17, Color3.fromRGB(235, 210, 125), 18, 14)
-	local stepLabel = makeLabel("Step", 18, Color3.fromRGB(220, 225, 235), 18, 14)
+	local cashLabel = makeLabel("Cash", 1, Color3.fromRGB(120, 240, 150))
+	local levelLabel = makeLabel("Level", 2, Color3.fromRGB(140, 195, 255))
+	local xpLabel = makeLabel("XP", 3, Color3.fromRGB(235, 210, 125))
+	local stepLabel = makeLabel("Step", 4, Color3.fromRGB(220, 225, 235))
 	stepLabel.Text = "Step: " .. self.stepText
 	self.stepLabel = stepLabel
 
-	local lastSessionUpdate = 0
+	local sessionOverlay
+	local sessionOk, sessionErr = pcall(function()
+		sessionOverlay = self:createSessionOverlay()
+	end)
+	if not sessionOk then
+		warn("[Auto Robber] Session overlay failed: " .. tostring(sessionErr))
+	end
+
+	local lastSnapshotUpdate = 0
+	local sessionOverlayBroken = false
 	task.spawn(function()
 		while true do
 			if not gui.Parent then
@@ -1965,50 +2163,17 @@ function Core:createOverlay()
 			stepLabel.Text = "Step: " .. self.stepText
 
 			local now = os.clock()
-			if self.stats and (now - lastSessionUpdate) >= 1 then
-				lastSessionUpdate = now
+			if self.stats and (now - lastSnapshotUpdate) >= 1 then
+				lastSnapshotUpdate = now
 				local ok, snapshot = pcall(function()
 					return self.stats:getSnapshot()
 				end)
-				if ok and type(snapshot) == "table" then
-					local number = tonumber(snapshot.sessionNumber) or 1
-					sessionHeader.Text = string.format(
-						"Session #%d · %s",
-						number,
-						snapshot.sessionResumed and "resumed" or "new"
-					)
-					sessionCashLabel.Text = "Session earned: " .. money(snapshot.sessionCashGained)
-					sessionRateLabel.Text = "Session /hr: " .. money(snapshot.sessionCashPerHour)
-					sessionAverageLabel.Text = "Avg/server: " .. money(snapshot.sessionCashPerServer)
-					serverCashLabel.Text = string.format(
-						"This server (#%d): %s",
-						tonumber(snapshot.serverNumber) or 1,
-						money(snapshot.serverCash)
-					)
-					serverRateLabel.Text = "Server /hr: " .. money(snapshot.serverCashPerHour)
-					heistCashLabel.Text = "Heist cash: " .. money(snapshot.sessionRobberyCash)
-					elapsedLabel.Text = "Elapsed: " .. duration(snapshot.sessionWallSeconds)
-					activeLabel.Text = "Active: " .. duration(snapshot.sessionRuntime)
-					serversLabel.Text = string.format(
-						"Servers: %d · Heists: %d",
-						tonumber(snapshot.sessionServers) or 1,
-						tonumber(snapshot.sessionRobberies) or 0
-					)
-					local bestNumber = tonumber(snapshot.sessionBestServerNumber) or 0
-					local bestPrefix = bestNumber > 0
-						and string.format("Best (#%d): ", bestNumber)
-						or "Best server: "
-					bestServerLabel.Text = bestPrefix .. money(snapshot.sessionBestServerCash)
-					idleLabel.Text = string.format(
-						"Idle: %.1f%% · Peak: %d",
-						tonumber(snapshot.sessionIdlePercent) or 0,
-						tonumber(snapshot.sessionPeakServerSize) or 0
-					)
-					playersLabel.Text = string.format(
-						"Players: %d now · %d seen",
-						tonumber(snapshot.serverSize) or 0,
-						tonumber(snapshot.sessionUniquePlayers) or 0
-					)
+				if ok and type(snapshot) == "table" and sessionOverlay and not sessionOverlayBroken then
+					local updateOk, updateErr = pcall(sessionOverlay, snapshot)
+					if not updateOk then
+						sessionOverlayBroken = true
+						warn("[Auto Robber] Session overlay update failed: " .. tostring(updateErr))
+					end
 				end
 			end
 
