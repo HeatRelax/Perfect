@@ -164,13 +164,17 @@ its determined amount, then the script teleports to the collect point.
 `workspace.CargoBoat.ShipBody` must be docked at
 `2501.69653, 30.1412277, 278.305176` with the orientation
 `(-1, 0, 0, 0, 1, 0, 0, 0, -1)`. The position check allows 0.1 studs of grace
-on each axis, and the orientation check allows 0.01 of drift. The ship is only
-robbable when `workspace.CargoBoat.Robbable` is a `BoolValue` set to `true`.
+on each axis, and the orientation check allows 0.01 of drift.
 
-When both checks pass, the script teleports to `2504, 71, 380`, holds that
-position, and waits for the bag to reach `$4000`. If the ship is not docked or
-not robbable, the heist is skipped without marking it done, so a later check in
-the same cycle can still catch it.
+After the dock check, `ReplicatedStorage.HeistStatus.CargoShip.Locked` must be
+a `BoolValue` set to `true`. That flag can briefly report the wrong state, so it
+is only consulted once the position is confirmed. Finally,
+`workspace.CargoBoat.Robbable` must also be a `BoolValue` set to `true`.
+
+When every check passes, the script teleports to `2504, 71, 380`, holds that
+position, and waits for the bag to reach `$4000`. If the ship is not docked,
+locked, or robbable, the heist is skipped without marking it done, so a later
+check in the same cycle can still catch it.
 
 The ship is checked after Club and before the mini sweep that follows it, at
 its own turn in the order, and again before Casino and Bank. It never jumps

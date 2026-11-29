@@ -10,6 +10,9 @@
 	The position gets a 0.1-stud grace on each axis so tiny physics movement
 	still counts as docked. The orientation must stay within 0.01 of the
 	expected axes.
+
+	ReplicatedStorage.HeistStatus.CargoShip.Locked is an extra gate after the
+	dock check, because that flag can briefly report the wrong state.
 ]]
 
 local Ship = {
@@ -46,14 +49,16 @@ local function hasDockedOrientation(cframe)
 		and (cframe.LookVector - SHIP_LOOK).Magnitude <= ROTATION_TOLERANCE
 end
 
+local function isCargoShipLocked(core)
+	local heistStatus = core.services.replicatedStorage:FindFirstChild("HeistStatus")
+	local cargoShip = heistStatus and heistStatus:FindFirstChild("CargoShip")
+	local locked = cargoShip and cargoShip:FindFirstChild("Locked")
+	return locked ~= nil and locked:IsA("BoolValue") and locked.Value == true
+end
+
 function Ship.isAvailable(core)
 	local cargoBoat = core.services.workspace:FindFirstChild("CargoBoat")
 	if not cargoBoat then
-		return false
-	end
-
-	local robbable = cargoBoat:FindFirstChild("Robbable")
-	if not robbable or not robbable:IsA("BoolValue") or not robbable.Value then
 		return false
 	end
 
@@ -63,11 +68,18 @@ function Ship.isAvailable(core)
 	end
 
 	local cframe = getShipCFrame(shipBody)
-	if not cframe then
+	if not cframe or not isNearDock(cframe.Position) or not hasDockedOrientation(cframe) then
 		return false
 	end
 
-	return isNearDock(cframe.Position) and hasDockedOrientation(cframe)
+	-- Position is confirmed first. Locked can lag or briefly report the wrong
+	-- state, so it is only used as an extra gate after the dock check.
+	if not isCargoShipLocked(core) then
+		return false
+	end
+
+	local robbable = cargoBoat:FindFirstChild("Robbable")
+	return robbable ~= nil and robbable:IsA("BoolValue") and robbable.Value == true
 end
 
 function Ship.run(core)
