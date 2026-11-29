@@ -130,6 +130,26 @@ the bag starts growing, then stops and lets the game fill the bag. Bank and
 Club do no actions at all: the character stays put until the bag reaches its
 determined amount, then the script teleports to the collect point.
 
+## Another player joins
+
+A player joining the server ends the current heist instead of pausing it.
+When `core:waitForSolo` sees a second player while `state.midHeist` is true, it
+calls `core:abortHeist`, which:
+
+- marks the current robbery as done for this cycle (`core:isRobberyDone`);
+- releases the farm position lock, cancels any active tween, and disconnects
+  the noclip listeners, so the bank/collect-point teleports cannot fight each
+  other;
+- switches to Prisoners, parks at the criminal base (`settings.finalCFrame`),
+  and stays there until the server is solo again. Only the anti-AFK nudge runs
+  while it waits;
+- returns `false` so the heist loop unwinds without collecting again.
+
+`Main.lua` sees the abort, skips the rest of that robbery, and continues with
+the next one in `robberyOrder`. The partial bag is left at the base; the game
+treats the heist as collected, so it would not be robbable again until the next
+rejoin anyway. The cycle still ends with the usual rejoin.
+
 ## Mini heists
 
 After every robbery, and once at the start of each cycle before Jewelry, the
@@ -174,6 +194,8 @@ never blocked:
 - A newer teleport replaces the target and restarts the timer.
 - `core:releasePosition()` clears it early; the Jewelry vent calls this so the
   temporary vent-trigger CFrame is not overwritten.
+- An abort due to another player releases the lock before parking at the base,
+  so the farm spot and the base cannot fight over the character.
 - `Core:stop` releases the lock along with the noclip listeners.
 
 ## Ping-based waits
@@ -385,8 +407,11 @@ Then add `"Example"` to `Shared.settings.robberyOrder`.
 | `core:getPing()` | live round-trip time in seconds (Player API, Stats fallback) |
 | `core:getBaseWait()` | ping plus a 100ms buffer, clamped to 0.1-1.0s |
 | `core:waitForCash(target, isLocked, label)` | generic wait-until-cash flow, pins the farm spot |
-| `core:waitForSolo(isLocked, label)` | idle while other players are present |
+| `core:waitForSolo(isLocked, label)` | idle while other players are present; aborts the active heist |
 | `core:guard(isLocked)` | solo, alive, and heist-open check |
+| `core:abortHeist(isLocked)` | abandon the active heist, mark it done, park at the base |
+| `core:isRobberyDone(name)` | true when a robbery is finished for this cycle |
+| `core:consumeAbort()` | clears a player-join abort; true when the cycle can continue |
 | `core:guardLock(isLocked)` | heist-open check only |
 | `core:tweenTo(position, speed, isLocked)` | smooth movement |
 | `core:startNoclip(isLocked)` / `core:stopNoclip(conn)` | noclip pump |

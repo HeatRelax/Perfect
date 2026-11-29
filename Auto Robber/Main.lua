@@ -173,13 +173,26 @@ print("[Auto Robber] loaded " .. tostring(commitSha or "latest"))
 
 core:start()
 
+-- A heist abandoned because another player joined is already marked as
+-- robbed. Keep moving through the cycle instead of stopping the whole run;
+-- only a real failure (rejoin, death, missing module) ends it.
+local function runRobbery(robbery)
+	if core:isRobberyDone(robbery.name) then
+		return true
+	end
+	if robbery.run(core) then
+		return true
+	end
+	return core:consumeAbort()
+end
+
 -- Mini heists are always the first sweep of a fresh cycle, before Jewelry.
 if not MiniHeists.run(core) then
 	return
 end
 
 for _, robbery in ipairs(robberies) do
-	if not robbery.run(core) then
+	if not runRobbery(robbery) then
 		return
 	end
 	if not MiniHeists.run(core) then

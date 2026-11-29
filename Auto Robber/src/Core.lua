@@ -182,6 +182,10 @@ function Core.new(shared, performance, stats)
 		robberyStartedAt = nil,
 		cashWatch = nil,
 		lastBagValue = nil,
+		aborted = false,
+		abortReason = nil,
+		aborting = false,
+		doneRobberies = {},
 	}
 	self.stepText = "Starting..."
 	self.stepLabel = nil
@@ -193,6 +197,7 @@ function Core.new(shared, performance, stats)
 	self.positionLockCFrame = nil
 	self.positionLockUntil = 0
 	self.positionLockConnection = nil
+	self.activeTween = nil
 	self.pingCached = nil
 	self.pingCachedAt = 0
 	self.stopped = false
@@ -257,6 +262,30 @@ end
 
 function Core:hasOtherPlayers()
 	return self.shared.hasOtherPlayers()
+end
+
+-- Robberies that are finished for this cycle, either because the bag was
+-- collected or because a player joined and the heist was abandoned. The list
+-- resets with the Core on the next rejoin.
+function Core:markRobberyDone(name)
+	if name then
+		self.state.doneRobberies[name] = true
+	end
+end
+
+function Core:isRobberyDone(name)
+	return name ~= nil and self.state.doneRobberies[name] == true
+end
+
+-- Main uses this to tell "the heist was abandoned on purpose" apart from a
+-- fatal failure. Returns true only when the run can continue.
+function Core:consumeAbort()
+	if not self.state.aborted then
+		return false
+	end
+	self.state.aborted = false
+	self.state.abortReason = nil
+	return not self.state.rejoining and not self.state.aborting and not self.stopped
 end
 
 -- Loot earned in the current heist. The HUD can still show the previous
@@ -889,6 +918,7 @@ function Core:stop()
 		end)
 	end
 	self.noclipConnections = {}
+	self:cancelTween()
 	self:releasePosition()
 	self:setNoclip(false)
 end
@@ -1178,29 +1208,77 @@ function Core:antiAfk()
 	end
 end
 
-function Core:waitForSolo(isLocked, resumeLabel)
-	if self.stopped then
-		return false
+-- A tween left running during an abort would keep moving the character back
+-- toward the heist. Cancel it before parking at the base.
+function Core:cancelTween()
+	local tween = self.activeTween
+	self.activeTween = nil
+	if tween then
+		pcall(function()
+			tween:Cancel()
+		end)
 	end
-	if not self.shared.hasOtherPlayers() then
-		return true
+end
+
+function Core:stopAllNoclip()
+	for connection in pairs(self.noclipConnections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	self.noclipConnections = {}
+	self:setNoclip(false)
+end
+
+-- Park at the criminal base. Called once when an idle starts and again on
+-- every idle tick so a respawn or a physics nudge cannot leave the character
+-- somewhere else while another player is in the server.
+function Core:parkAtBase()
+	local character = self.shared.getCharacter()
+	if not character or not character.Parent then
+		return
 	end
 
-	if isLocked and isLocked() then
-		self:rejoin()
-		return false
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return
 	end
-	if self:isDead() then
-		self:rejoin()
+
+	local snapDistance = self.settings.idle.snapDistance or 5
+	if (root.Position - self.settings.finalCFrame.Position).Magnitude <= snapDistance then
+		return
+	end
+
+	character:PivotTo(self.settings.finalCFrame)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+end
+
+-- Stop every movement writer and hold the character at the base until the
+-- server is solo again. The heist loop is blocked inside this call, so
+-- nothing can teleport the character back to the heist while it runs.
+function Core:idleAtBase(isLocked, robberyName)
+	if self.state.aborting then
 		return false
 	end
 
+	self.state.aborting = true
 	self.state.hiding = true
-	self:setStep("Player in server - idling...")
+	self.state.midHeist = false
+
+	self:releasePosition()
+	self:cancelTween()
+	self:parkAtBase()
+	self:stopAllNoclip()
+
+	self:setStep(robberyName and (robberyName .. " aborted - idling...")
+		or "Player in server - idling...")
 	pcall(function()
 		self:setTeamToPrisoners()
 	end)
 	task.wait(0.5)
+	self:parkAtBase()
+	task.wait(self:getBaseWait())
 
 	if self.stats then
 		self.stats:beginIdle()
@@ -1211,15 +1289,7 @@ function Core:waitForSolo(isLocked, resumeLabel)
 	local lastNudge = os.clock()
 
 	while not self.stopped and self.shared.hasOtherPlayers() do
-		if self.state.midHeist then
-			local character = self.shared.getCharacter()
-			local root = character and self.shared.getRoot()
-			if character and character.Parent and root and not self:isDead() then
-				if (root.Position - self.settings.finalCFrame.Position).Magnitude > idleSettings.snapDistance then
-					character:PivotTo(self.settings.finalCFrame)
-				end
-			end
-		end
+		self:parkAtBase()
 
 		if (os.clock() - lastNudge) >= idleSettings.antiAfkInterval then
 			self:antiAfk()
@@ -1227,7 +1297,9 @@ function Core:waitForSolo(isLocked, resumeLabel)
 		end
 
 		self:setStep(string.format(
-			"Player in server - idling (%ds)...",
+			"%s (%ds)...",
+			robberyName and (robberyName .. " aborted - idling")
+				or "Player in server - idling",
 			math.floor(os.clock() - idleStart)
 		))
 
@@ -1239,13 +1311,67 @@ function Core:waitForSolo(isLocked, resumeLabel)
 	end
 
 	self.state.hiding = false
+	self.state.aborting = false
 
+	if self.stopped then
+		return false
+	end
 	if isLocked and isLocked() then
 		self:rejoin()
 		return false
 	end
 	if self:isDead() then
 		self:rejoin()
+		return false
+	end
+	return true
+end
+
+-- A player joined while the bot was robbing: the heist is over. Mark it as
+-- robbed so the cycle does not come back to it, then hold at the base until
+-- the server is solo again. The partial bag is delivered at the base; the
+-- game treats the heist as collected either way.
+function Core:abortHeist(isLocked)
+	if self.state.aborted or self.state.aborting then
+		return false
+	end
+
+	local robberyName = self.state.robberyStartedAt and self.state.currentRobbery or nil
+	self.state.aborted = true
+	self.state.abortReason = "player"
+
+	if robberyName then
+		self:markRobberyDone(robberyName)
+		if self.stats then
+			self.stats:recordEvent(robberyName .. ": aborted (player joined), marked robbed")
+		end
+	end
+
+	self.state.currentRobbery = nil
+	self.state.robberyStartedAt = nil
+	self.state.cashWatch = nil
+	self.state.lastBagValue = nil
+
+	self:idleAtBase(isLocked, robberyName)
+	return false
+end
+
+function Core:waitForSolo(isLocked, resumeLabel)
+	if self.stopped or self.state.aborted then
+		return false
+	end
+	if not self.shared.hasOtherPlayers() then
+		return true
+	end
+
+	-- Mid-heist: another player ends the heist instead of pausing it. Do not
+	-- resume the farm after the server is solo again.
+	if self.state.midHeist then
+		return self:abortHeist(isLocked)
+	end
+
+	-- Between heists: park at the base and resume the current step.
+	if not self:idleAtBase(isLocked, nil) then
 		return false
 	end
 	if resumeLabel then
@@ -1263,7 +1389,7 @@ function Core:guardLock(isLocked)
 end
 
 function Core:guard(isLocked)
-	if self.stopped then
+	if self.stopped or self.state.aborted then
 		return false
 	end
 	if isLocked and not self:guardLock(isLocked) then
@@ -1318,6 +1444,10 @@ function Core:tweenTo(destination, speed, isLocked)
 
 	local paused = false
 	local connection = proxy.Changed:Connect(function(cframe)
+		if self.state.aborted then
+			return
+		end
+
 		if (isLocked and isLocked()) or self:isDead() then
 			self:rejoin()
 			return
@@ -1342,11 +1472,21 @@ function Core:tweenTo(destination, speed, isLocked)
 	)
 
 	tween:Play()
+	self.activeTween = tween
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
+		if self.state.aborted then
+			tween:Cancel()
+			connection:Disconnect()
+			proxy:Destroy()
+			self.activeTween = nil
+			return false
+		end
+
 		if (isLocked and isLocked()) or self:isDead() then
 			tween:Cancel()
 			connection:Disconnect()
 			proxy:Destroy()
+			self.activeTween = nil
 			self:rejoin()
 			return false
 		end
@@ -1357,6 +1497,7 @@ function Core:tweenTo(destination, speed, isLocked)
 				tween:Cancel()
 				connection:Disconnect()
 				proxy:Destroy()
+				self.activeTween = nil
 				return false
 			end
 			tween:Play()
@@ -1365,8 +1506,12 @@ function Core:tweenTo(destination, speed, isLocked)
 		self.services.runService.Heartbeat:Wait()
 	end
 
+	self.activeTween = nil
 	connection:Disconnect()
 	proxy:Destroy()
+	if self.state.aborted then
+		return false
+	end
 	return not paused and not self:isDead() and not (isLocked and isLocked())
 end
 
@@ -1782,7 +1927,7 @@ function Core:runCashLoop(targetText, isLocked, name, baseTargetText)
 	local display = name or targetText
 	local start = os.clock()
 	local appearTimeout = self.settings.timing.bagAppearTimeout
-	while not self.stopped and not self:hasCash(targetText) do
+	while not self.stopped and not self.state.aborted and not self:hasCash(targetText) do
 		if (isLocked and isLocked()) or self:isDead() then
 			self:rejoin()
 			return "fail"
@@ -1820,7 +1965,7 @@ function Core:runCashLoop(targetText, isLocked, name, baseTargetText)
 
 		task.wait(0.05)
 	end
-	if self.stopped then
+	if self.stopped or self.state.aborted then
 		return "fail"
 	end
 	return "target"
@@ -1828,6 +1973,9 @@ end
 
 function Core:waitForCash(targetText, isLocked, label, name, baseTargetText)
 	if isLocked and not self:guardLock(isLocked) then
+		return false
+	end
+	if self.state.aborted then
 		return false
 	end
 
@@ -1876,6 +2024,10 @@ function Core:travel(destination, isLocked, label)
 end
 
 function Core:collect(label)
+	if self.state.aborted then
+		return false
+	end
+
 	local robberyName = self.state.currentRobbery
 	if not robberyName and label then
 		robberyName = label:match("Collecting (%a+) cash")
@@ -1902,6 +2054,9 @@ function Core:collect(label)
 	end
 
 	if not self:pivot(self.settings.finalCFrame, nil, label) then
+		if self.state.aborted then
+			return false
+		end
 		if self.stats then
 			self.stats:recordRobberyFailure(robberyName, "collect teleport failed")
 		end
@@ -1939,6 +2094,10 @@ function Core:collect(label)
 			and (os.clock() - self.state.robberyStartedAt)
 			or 0
 		self.stats:recordRobbery(robberyName, earned, duration)
+	end
+
+	if robberyName then
+		self:markRobberyDone(robberyName)
 	end
 
 	self.state.currentRobbery = nil

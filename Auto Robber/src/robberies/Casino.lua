@@ -65,6 +65,7 @@ local function farm(core, isLocked)
 	end
 
 	core:setStep("Robbing Casino (" .. Casino.targetCash .. ", base " .. Casino.baseTarget .. ")")
+	core.state.midHeist = true
 
 	-- Once the levers open the vault the game fills the bag by itself while
 	-- the player stays on the payout spot.
@@ -77,6 +78,7 @@ local function farm(core, isLocked)
 	local deadline = os.clock() + 3
 	while #events < 4 and os.clock() < deadline do
 		if not core:guard(isLocked) then
+			core.state.midHeist = false
 			return false
 		end
 		task.wait(0.1)
@@ -92,7 +94,6 @@ local function farm(core, isLocked)
 	local nextFire = os.clock() + core.settings.timing.leverRefire
 	local appearTimeout = core.settings.timing.bagAppearTimeout
 	local noclipConnection = core:startNoclip(isLocked)
-	core.state.midHeist = true
 	local leversOpen = false
 
 	while not core:hasCash(Casino.targetCash) do
