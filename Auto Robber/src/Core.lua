@@ -2246,11 +2246,17 @@ function Core:stopNoclip(connection)
 	self:setNoclip(false)
 end
 
-function Core:runCashLoop(targetText, isLocked, name, baseTargetText)
+function Core:runCashLoop(targetText, isLocked, name, baseTargetText, options)
 	local display = name or targetText
 	local start = os.clock()
 	local appearTimeout = self.settings.timing.bagAppearTimeout
 	while not self.stopped and not self.state.aborted and not self:hasCash(targetText) do
+		-- Optional caller watcher (for example the Ship departure monitor).
+		-- Stop the farm as soon as it reports the heist can no longer pay.
+		if options and options.shouldStop and options.shouldStop() then
+			return options.stopOutcome or "stopped"
+		end
+
 		if (isLocked and isLocked()) or self:isDead() then
 			self:rejoin()
 			return "fail"
@@ -2294,7 +2300,7 @@ function Core:runCashLoop(targetText, isLocked, name, baseTargetText)
 	return "target"
 end
 
-function Core:waitForCash(targetText, isLocked, label, name, baseTargetText)
+function Core:waitForCash(targetText, isLocked, label, name, baseTargetText, options)
 	if isLocked and not self:guardLock(isLocked) then
 		return false
 	end
@@ -2313,15 +2319,16 @@ function Core:waitForCash(targetText, isLocked, label, name, baseTargetText)
 	end
 
 	self.state.midHeist = true
-	local outcome = self:runCashLoop(targetText, isLocked, name, baseTargetText)
+	local outcome = self:runCashLoop(targetText, isLocked, name, baseTargetText, options)
 	self.state.midHeist = false
 
 	self:stopNoclip(noclipConnection)
 
 	if outcome == "fail" then
-		return false
+		return false, outcome
 	end
-	return not self:isDead() and not (isLocked and isLocked())
+	local success = not self:isDead() and not (isLocked and isLocked())
+	return success, outcome
 end
 
 function Core:travel(destination, isLocked, label)

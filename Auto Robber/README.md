@@ -176,6 +176,14 @@ position, and waits for the bag to reach `$4000`. If the ship is not docked,
 locked, or robbable, the heist is skipped without marking it done, so a later
 check in the same cycle can still catch it.
 
+While the heist is running, a `RunService.Heartbeat` watcher tracks
+`CargoBoat.ShipBody` every frame. A move of more than 0.75 studs from the dock
+position, or 0.05 of orientation drift, held for 0.2s counts as the boat
+leaving. The farm stops immediately, the partial bag is collected, and the
+cycle continues instead of waiting out the 20s no-loot timeout. The 0.75-stud
+threshold is intentionally looser than the 0.1-stud dock check so normal boat
+jitter cannot trigger a false departure.
+
 The ship is checked after Club and before the mini sweep that follows it, at
 its own turn in the order, and again before Casino and Bank. It never jumps
 ahead of Jewelry or Club.
@@ -500,7 +508,7 @@ Then add `"Example"` to `Shared.settings.robberyOrder`.
 | `core:getPing()` | live round-trip time in seconds (Player API, Stats fallback) |
 | `core:getBaseWait()` | ping plus a 100ms buffer, clamped to 0.1-1.0s |
 | `core:getCollectWait()` | ping plus a 300ms buffer for the collect payout |
-| `core:waitForCash(target, isLocked, label)` | generic wait-until-cash flow, pins the farm spot |
+| `core:waitForCash(target, isLocked, label, name, baseTarget, options)` | generic wait-until-cash flow, pins the farm spot; `options.shouldStop`/`stopOutcome` can end it early |
 | `core:waitForSolo(isLocked, label)` | idle while other players are present; aborts the active heist |
 | `core:guard(isLocked)` | solo, alive, and heist-open check |
 | `core:abortHeist(isLocked)` | abandon the active heist, mark it done, park at the base |
