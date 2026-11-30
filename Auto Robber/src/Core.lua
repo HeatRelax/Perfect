@@ -175,6 +175,11 @@ function Core.new(shared, performance, stats)
 		teleporting = false,
 		kickHandling = false,
 		kickAttempts = 0,
+		teleportToken = 0,
+		teleportFailed = false,
+		teleportStarted = false,
+		teleportError = nil,
+		reconnectLabel = "Reconnecting",
 		switchingTeam = false,
 		hiding = false,
 		midHeist = false,
@@ -552,15 +557,19 @@ function Core:getTeleportData()
 end
 
 -- Infinite Yield style rejoin: kick + Teleport when alone, otherwise rejoin
--- the exact same job. Fast, with no extra retry delays.
+-- the exact same job. The first attempt is immediate; if it fails, the retry
+-- loop keeps trying until a teleport starts.
 function Core:rejoin(reason)
-	if self.state.rejoining then
+	-- A disconnect retry loop is already rejoining; an intentional rejoin
+	-- arriving mid-outage must not mark the state or record a second rejoin.
+	if self.state.rejoining or self.state.kickHandling then
 		return
 	end
 	self.state.rejoining = true
 	if self.stats then
 		self.stats:recordRejoin(reason or "flow")
 	end
+	self.state.reconnectLabel = "Rejoining server"
 	self:setStep("Rejoining server...")
 
 	local rejoinSettings = self.settings.rejoin
@@ -591,59 +600,213 @@ function Core:rejoin(reason)
 		self.stats:flush()
 	end
 
-	-- Suppress the disconnect watcher for this intentional rejoin.
+	-- The loop below suppresses the disconnect watcher for the whole retry
+	-- sequence, so a failed teleport never falls through to the watcher.
+	self:startReconnectLoop("rejoin", true)
+end
+
+-- One teleport request, run in its own thread so a request that hangs on a
+-- dead connection cannot freeze the retry loop. Every attempt bumps a token;
+-- a late result from an abandoned request is ignored.
+function Core:startTeleportAttempt()
+	local token = (self.state.teleportToken or 0) + 1
+	self.state.teleportToken = token
+	self.state.teleportFailed = false
+	self.state.teleportStarted = false
+	self.state.teleportError = nil
 	self.state.teleporting = true
 
 	local players = self.services.players
 	local player = self.shared.getPlayer()
 	local teleportService = self.services.teleportService
 	local teleportData = self:getTeleportData()
-	local ok, err
+	local alone = #players:GetPlayers() <= 1
+	-- A same-job teleport keeps failing if the old server shut down while the
+	-- client was disconnected. After a few tries, fall back to a fresh server
+	-- so a dead job can never trap the retry loop.
+	local usePlace = alone or (self.state.kickAttempts or 0) > 3
 
-	if #players:GetPlayers() <= 1 then
-		pcall(function()
-			player:Kick("\nRejoining...")
-		end)
-		task.wait(0.3)
-		ok, err = pcall(function()
-			teleportService:Teleport(game.PlaceId, player, teleportData)
-		end)
-	else
-		ok, err = pcall(function()
-			teleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player, nil, teleportData)
-		end)
-	end
+	task.spawn(function()
+		local ok, err
+		if usePlace then
+			ok, err = pcall(function()
+				teleportService:Teleport(game.PlaceId, player, teleportData)
+			end)
+		else
+			ok, err = pcall(function()
+				teleportService:TeleportToPlaceInstance(
+					game.PlaceId,
+					game.JobId,
+					player,
+					nil,
+					teleportData
+				)
+			end)
+		end
 
-	if not ok then
-		warn("[Auto Robber] Rejoin teleport failed: " .. tostring(err))
-		self.state.rejoining = false
+		if self.state.teleportToken ~= token then
+			return
+		end
+
+		if ok then
+			self.state.teleportStarted = true
+		else
+			self.state.teleportFailed = true
+			self.state.teleportError = tostring(err)
+		end
 		self.state.teleporting = false
-		self:setStep("Rejoin failed - rejoin manually")
-	end
+	end)
 end
 
-function Core:teleportBackToServer()
-	local player = self.shared.getPlayer()
-	local teleportService = self.services.teleportService
-	local teleportData = self:getTeleportData()
-	local ok, err
-
-	if #self.services.players:GetPlayers() <= 1 then
-		ok, err = pcall(function()
-			teleportService:Teleport(game.PlaceId, player, teleportData)
-		end)
-	else
-		ok, err = pcall(function()
-			teleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player, nil, teleportData)
-		end)
+-- Retry a teleport until it starts. `kickMaxAttempts = 0` means retry forever,
+-- which is what an unattended farm wants: a multi-minute internet outage just
+-- leaves the loop retrying until the connection returns. Failures back off
+-- from kickRetryDelay to kickMaxDelay, so a long outage stays responsive
+-- without hammering the teleport endpoint.
+function Core:startReconnectLoop(kind, kickFirst)
+	if self.state.kickHandling then
+		return
 	end
 
-	if ok then
-		return true
-	end
+	local rejoinSettings = self.settings.rejoin
+	local maxAttempts = rejoinSettings.kickMaxAttempts or 0
+	local retryDelay = rejoinSettings.kickRetryDelay or 0.5
+	local maxDelay = rejoinSettings.kickMaxDelay or 4
+	local timeout = rejoinSettings.kickTeleportTimeout or 12
+	local leaveGrace = rejoinSettings.kickLeaveGrace or 5
 
-	warn("[Auto Robber] Reconnect teleport failed: " .. tostring(err))
-	return false
+	self.state.kickHandling = true
+	self.state.kickAttempts = 0
+
+	task.spawn(function()
+		local attempt = 0
+		local delay = retryDelay
+		local firstDelay = rejoinSettings.kickFirstDelay or 0
+		if firstDelay > 0 then
+			task.wait(firstDelay)
+		end
+
+		while not self.stopped do
+			if attempt > 0 then
+				-- Sleep in small steps so a re-execution can stop the loop
+				-- immediately instead of waiting out a long backoff.
+				local slept = 0
+				while slept < delay and not self.stopped do
+					task.wait(0.25)
+					slept += 0.25
+				end
+				delay = math.min(delay * 2, maxDelay)
+			end
+			if self.stopped then
+				break
+			end
+			if maxAttempts > 0 and attempt >= maxAttempts then
+				break
+			end
+
+			attempt += 1
+			self.state.kickAttempts = attempt
+
+			-- The Infinite Yield trick: kick first so the old "Rejoining..."
+			-- prompt is replaced before the teleport. Only the first attempt
+			-- needs it; later attempts are already on the error screen.
+			if kickFirst and attempt == 1
+				and #self.services.players:GetPlayers() <= 1 then
+				pcall(function()
+					self.shared.getPlayer():Kick("\nRejoining...")
+				end)
+				task.wait(0.3)
+			end
+
+			local suffix = maxAttempts > 0 and ("/" .. maxAttempts) or ""
+			if kind == "rejoin" then
+				self:setStep(string.format(
+					"Rejoining server... (attempt %d%s)",
+					attempt,
+					suffix
+				))
+			else
+				self:setStep(string.format(
+					"%s - rejoining... (attempt %d%s)",
+					self.state.reconnectLabel or "Reconnecting",
+					attempt,
+					suffix
+				))
+			end
+			warn(string.format(
+				"[Auto Robber] %s attempt %d%s",
+				kind == "rejoin" and "Rejoin" or "Reconnect",
+				attempt,
+				maxAttempts > 0 and ("/" .. maxAttempts) or " (infinite)"
+			))
+
+			if self.stats then
+				self.stats:recordReconnectAttempt(attempt, maxAttempts, kind)
+			end
+
+			self:startTeleportAttempt()
+
+			-- A dead connection can leave the request pending forever. Wait
+			-- for a result, then start the next attempt on timeout.
+			local startedAt = os.clock()
+			while not self.stopped
+				and not self.state.teleportStarted
+				and not self.state.teleportFailed
+				and os.clock() - startedAt < timeout do
+				task.wait(0.1)
+			end
+
+			local accepted = self.state.teleportStarted
+				and not self.state.teleportFailed
+			local timedOut = not self.state.teleportStarted
+				and not self.state.teleportFailed
+
+			if self.stats then
+				self.stats:recordReconnectResult(accepted, kind)
+			end
+
+			if self.stopped then
+				break
+			end
+
+			if accepted then
+				-- The request was accepted. If it really starts, the client
+				-- leaves and this thread dies with the process. If we are
+				-- still here after the grace period, the request stalled.
+				local leaveAt = os.clock()
+				while not self.stopped
+					and not self.state.teleportFailed
+					and os.clock() - leaveAt < leaveGrace do
+					task.wait(0.25)
+				end
+				if self.state.teleportFailed then
+					warn("[Auto Robber] " .. kind .. " teleport failed after start: "
+						.. tostring(self.state.teleportError))
+				elseif not self.stopped then
+					warn("[Auto Robber] " .. kind .. " teleport has not left yet; retrying")
+				end
+			elseif self.state.teleportFailed then
+				warn("[Auto Robber] " .. kind .. " attempt failed: "
+					.. tostring(self.state.teleportError))
+			elseif timedOut then
+				warn("[Auto Robber] " .. kind .. " attempt timed out; retrying")
+			end
+
+			-- Abandon any request that is still pending; its token no longer
+			-- matches, so a late success or failure cannot affect the loop.
+			self.state.teleporting = false
+		end
+
+		self.state.kickHandling = false
+		if self.stopped then
+			return
+		end
+		if maxAttempts > 0 and attempt >= maxAttempts then
+			self:setStep("Reconnect failed - rejoin manually")
+			warn("[Auto Robber] Automatic reconnect stopped after "
+				.. tostring(attempt) .. " attempts")
+		end
+	end)
 end
 
 function Core:handleDisconnect(reason, code)
@@ -654,21 +817,14 @@ function Core:handleDisconnect(reason, code)
 		return
 	end
 
-	local rejoinSettings = self.settings.rejoin
-	local maxAttempts = rejoinSettings.kickMaxAttempts or 4
-	if self.state.kickAttempts >= maxAttempts then
-		self:setStep("Reconnect failed - rejoin manually")
-		return
-	end
-
 	local codeName = formatErrorName(code)
 	local message = tostring(reason or ""):gsub("%s+", " "):sub(1, 200)
 	if message == "" then
 		message = codeName
 	end
 
-	self.state.kickHandling = true
-	self:setStep(describeDisconnect(code) .. " - rejoining...")
+	self.state.reconnectLabel = describeDisconnect(code)
+	self:setStep(self.state.reconnectLabel .. " - rejoining...")
 	warn(string.format("[Auto Robber] Disconnect detected (%s): %s", codeName, message))
 
 	if self.stats then
@@ -676,95 +832,9 @@ function Core:handleDisconnect(reason, code)
 		self.stats:flush()
 	end
 
-	task.spawn(function()
-		local delay = rejoinSettings.kickFirstDelay or 1
-		local stop = false
-
-		while self.state.kickAttempts < maxAttempts and not stop do
-			if self.state.rejoining then
-				break
-			end
-
-			task.wait(delay)
-			if self.state.rejoining then
-				break
-			end
-
-			if self.state.teleporting then
-				task.wait(1)
-				continue
-			end
-
-			self.state.kickAttempts += 1
-			local attempt = self.state.kickAttempts
-			local target = "rejoin"
-			self:setStep(string.format(
-				"%s - rejoining (%d/%d)...",
-				describeDisconnect(code),
-				attempt,
-				maxAttempts
-			))
-			warn(string.format(
-				"[Auto Robber] Reconnect attempt %d/%d (%s)",
-				attempt,
-				maxAttempts,
-				target
-			))
-
-			if self.stats then
-				self.stats:recordReconnectAttempt(attempt, maxAttempts, target)
-			end
-
-			local teleportOk = self:teleportBackToServer()
-			if self.stats then
-				self.stats:recordReconnectResult(teleportOk, target)
-			end
-
-			if not teleportOk then
-				delay = rejoinSettings.kickRetryDelay or 4
-				continue
-			end
-
-			self.state.teleporting = true
-			local startedAt = os.clock()
-			local timeout = rejoinSettings.kickTeleportTimeout or 12
-
-			while os.clock() - startedAt < timeout do
-				if self.state.rejoining then
-					stop = true
-					break
-				end
-				if not self.state.teleporting then
-					break
-				end
-				task.wait(0.5)
-			end
-
-			if stop then
-				break
-			end
-
-			if self.state.teleporting then
-				local currentCode = getDisconnectCode(self.services.guiService)
-				if currentCode and currentCode ~= Enum.ConnectionError.OK then
-					-- The teleport did not take; clear it and try again.
-					self.state.teleporting = false
-				else
-					-- The error cleared, so the teleport is starting.
-					stop = true
-					break
-				end
-			end
-
-			delay = rejoinSettings.kickRetryDelay or 4
-		end
-
-		self.state.kickHandling = false
-		if not stop and not self.state.rejoining and not self.state.teleporting then
-			self:setStep("Reconnect failed - rejoin manually")
-			warn("[Auto Robber] Automatic reconnect gave up")
-		end
-	end)
+	-- The same retry loop as an intentional rejoin. It never gives up when
+	-- kickMaxAttempts is 0, so a long outage simply keeps retrying.
+	self:startReconnectLoop("disconnect", false)
 end
 
 function Core:watchForDisconnects()
@@ -854,23 +924,17 @@ function Core:watchForDisconnects()
 				return
 			end
 
-			if self.state.rejoining then
-				warn("[Auto Robber] Rejoin teleport failed: " .. tostring(message))
-				if self.stats then
-					self.stats:recordEvent("Rejoin teleport failed; rejoin manually")
-				end
-				self.state.rejoining = false
-				self.state.teleporting = false
-				self:setStep("Rejoin failed - rejoin manually")
-				return
-			end
-
+			-- Record the failure for the retry loop. Do not clear the
+			-- rejoining flag or stop here: the loop decides when to retry,
+			-- and it keeps going until a teleport starts.
+			self.state.teleporting = false
+			self.state.teleportFailed = true
+			self.state.teleportError = tostring(message)
 			warn(string.format(
 				"[Auto Robber] Teleport failed (%s): %s",
 				tostring(result),
 				tostring(message)
 			))
-			self.state.teleporting = false
 		end)
 	end
 end

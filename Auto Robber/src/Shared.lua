@@ -154,11 +154,17 @@ Shared.settings = {
 		delay = 0,
 		queueHandler = false,
 
-		-- Automatic recovery from unintentional kicks / disconnects.
+		-- Automatic recovery from unintentional kicks / disconnects. The
+		-- reconnect loop never gives up while kickMaxAttempts is 0: a long
+		-- internet outage just keeps retrying until the connection returns.
+		-- Retries back off from kickRetryDelay to kickMaxDelay, so recovery
+		-- is quick once the network is back without hammering the endpoint.
 		kickFirstDelay = 0,
 		kickRetryDelay = 0.5,
+		kickMaxDelay = 4,
 		kickTeleportTimeout = 12,
-		kickMaxAttempts = 4,
+		kickLeaveGrace = 5,
+		kickMaxAttempts = 0, -- 0 = retry forever
 	},
 
 	stats = {

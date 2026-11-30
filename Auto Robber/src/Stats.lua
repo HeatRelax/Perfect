@@ -972,12 +972,11 @@ function Stats:recordReconnectAttempt(attempt, maxAttempts, target)
 	self.session.reconnectAttempts += 1
 	self.run.reconnectAttempts += 1
 	self.state.totalReconnectAttempts += 1
-	self:recordEvent(string.format(
-		"Reconnect %d/%d (%s)",
-		int(attempt),
-		int(maxAttempts),
-		tostring(target or "?")
-	))
+	local total = int(maxAttempts)
+	local label = total > 0
+		and string.format("%d/%d", int(attempt), total)
+		or string.format("%d (infinite)", int(attempt))
+	self:recordEvent(string.format("Reconnect %s (%s)", label, tostring(target or "?")))
 end
 
 function Stats:recordReconnectResult(success, target)

@@ -426,14 +426,22 @@ kicked or loses its connection, it:
 - shows `Connection lost - rejoining...`, `Kicked - rejoining...`, or a similar
   message in the stats HUD;
 - logs the full error code and message to the executor console;
-- rejoins immediately with the same method Infinite Yield uses: `Kick` +
-  `Teleport` when alone in the server, otherwise `TeleportToPlaceInstance` for
-  the current job;
-- retries up to four times with a short delay between attempts.
+- teleports back with `Teleport` when alone in the server, otherwise
+  `TeleportToPlaceInstance` for the current job;
+- retries forever. The first attempt is immediate, then failures back off from
+  `kickRetryDelay` (0.5s) to `kickMaxDelay` (4s). A request that hangs on a dead
+  connection is abandoned after `kickTeleportTimeout` (12s) and retried; a
+  request that was accepted but has not left the server after `kickLeaveGrace`
+  (5s) is retried too;
+- falls back to `Teleport(game.PlaceId)` after three failed same-job attempts,
+  so a server that shut down while the client was offline cannot trap the loop
+  on an impossible `TeleportToPlaceInstance`.
 
-The rejoin path is intentionally fast: there is no pre-teleport delay and no
-long retry sleep. If the teleport cannot start, the HUD shows `Rejoin failed -
-rejoin manually`.
+A long outage is the point of the loop: if the internet is gone for three
+minutes, the client keeps retrying every few seconds and the next attempt after
+the connection returns rejoins the game. There is no `Reconnect failed - rejoin
+manually` state while `kickMaxAttempts` is `0` (the default); setting it above
+`0` restores a hard cap for debugging.
 
 The watcher listens to both `GuiService.ErrorMessageChanged` and the
 `RobloxPromptGui.promptOverlay` error prompt, so it still works if one signal is
@@ -442,16 +450,17 @@ fix, such as moderation, security checks, a wrong client version, or a private
 server kick. It also ignores `DisconnectClientRequest`, which is what an
 intentional leave looks like.
 
-The Auto Robber's own `core:rejoin()` flow sets an internal `rejoining` /
-`teleporting` guard before it teleports, so the watcher never treats its own
-rejoin as an accidental disconnect.
+The Auto Robber's own `core:rejoin()` flow uses the same retry loop, so a
+teleport that fails at the end of a cycle or on death is retried instead of
+ending on `Rejoin failed - rejoin manually`. It keeps the `Kick` + `Teleport`
+trick for the first attempt when alone, because that is what replaces the old
+prompt before the teleport request.
 
 Limitations: this runs inside the Roblox client. If the client process crashes,
 hangs, or is closed, Lua stops running and nothing can rejoin. If the internet is
-completely down, the teleport calls will keep failing until it returns; the
-script gives up after four attempts and leaves `Reconnect failed - rejoin
-manually` in the HUD. A Roblox-wide outage or a moderation ban cannot be bypassed
-by rejoining.
+completely down, the teleport calls keep failing and are retried until it
+returns. A Roblox-wide outage or a moderation ban cannot be bypassed by
+rejoining.
 
 ## Performance boost
 
