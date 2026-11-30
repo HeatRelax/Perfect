@@ -249,17 +249,24 @@ exposes an `Event` RemoteEvent. The legit client fires
 `10 * 0.34 = 3.4s`, and then fires the object's `Event`. The server-side guard
 requires at least `2.57s` (`10 * 0.34 * 0.8 - 0.15`), rejects anything outside
 15 studs, and only accepts the Criminal team colors (`Bright red` and
-`Bright violet`). The sweep mirrors that flow, keeps the character pinned on
-the target for the whole hold, and treats a part renamed to `Nope` as
-collected. It never fires the `Event` early, so it cannot build the guard's
-four-strikes-in-300s kick.
+`Bright violet`). The sweep uses a **2.8s** hold: live tests showed 2.58-2.59s
+is a coin flip because of event-dispatch jitter, while 2.7-2.8s is reliable.
+It keeps the character pinned on the target for the whole hold and treats a
+part renamed to `Nope` as collected. It never fires the `Event` early, so it
+cannot build the guard's four-strikes-in-300s kick.
+
+When the next object is already within 14 studs, the sweep holds from its
+current position instead of teleporting. This clears the three-register
+corners and slot-machine pairs from one spot. One hold still pays exactly one
+object: firing two Events from the same hold pays only the first, because the
+guard consumes the hold on the first `Event`.
 
 The `$1,000` objects and TVs run first; cash registers run as a second pass.
 Only one prompt pass runs per server visit, because `Main.lua` rejoins after
 the cycle. Slot machines only reset when
 `ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not on a timer.
 Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
-`promptAttempts`).
+`promptAttempts`, `promptCluster`).
 
 ## Teleport lock
 

@@ -37,7 +37,9 @@
 	for 10 * 0.34 = 3.4 seconds, then fires the object's Event. The server-side
 	prompt guard requires at least 2.57s (10 * 0.34 * 0.8 - 0.15), rejects
 	anything outside 15 studs, and only accepts the Criminal team colors
-	(Bright red / Bright violet). On success the part is renamed to "Nope".
+	(Bright red / Bright violet). The sweep uses a 2.8s hold: far enough above
+	2.57s to survive event-dispatch jitter, but 0.6s faster than the visual
+	hold. On success the part is renamed to "Nope".
 ]]
 
 local MiniHeists = {}
@@ -45,13 +47,17 @@ local MiniHeists = {}
 local CRIMINAL_RED = BrickColor.new("Bright red")
 local CRIMINAL_VIOLET = BrickColor.new("Bright violet")
 
--- The custom prompt is a 10-step hold at 0.34s per step. The legit client
--- uses the full 3.4s, which is comfortably above the guard's 2.57s minimum.
-local PROMPT_HOLD = 10 * 0.34
+-- The guard accepts 2.57s (10 * 0.34 * 0.8 - 0.15). Live tests showed 2.58s
+-- and 2.59s are a coin flip because of event-dispatch jitter, while 2.7s and
+-- 2.8s are reliable. The legit client's visual hold is 3.4s.
+local PROMPT_HOLD = 2.8
 local PROMPT_RANGE = 15
+-- Stay put when the next object is already inside this radius. One stud of
+-- margin keeps the guard's 15-stud check satisfied while the hold is pinned.
+local PROMPT_CLUSTER_RANGE = PROMPT_RANGE - 1
 
--- Only the objects that pay enough to justify a 3.4s hold. The $100 TipJar is
--- deliberately absent. Tier 1 runs before the cash registers (tier 2).
+-- Only the objects that pay enough to justify a prompt hold. The $100 TipJar
+-- is deliberately absent. Tier 1 runs before the cash registers (tier 2).
 local PROMPT_OBJECTS = {
 	ATM = { part = "ATM", reward = 1000, tier = 1 },
 	SlotMachine = { part = "SlotMachine", reward = 1000, tier = 1 },
@@ -365,9 +371,11 @@ local function runCashSweep(core, settings)
 end
 
 -- Custom-prompt sweep. Every object follows the same sequence as the legit
--- client: teleport within range, fire PromptHold with the part, stay put for
--- the full 3.4s hold, then fire the object's Event. The server guard clears
--- the pending hold on every Event, so a retry starts with a fresh PromptHold.
+-- client: teleport within range (or stay put when already in range), fire
+-- PromptHold with the part, hold, then fire the object's Event. The server
+-- guard clears the pending hold on every Event, so a retry starts with a
+-- fresh PromptHold. Clustered objects are cleared from one spot; one hold
+-- still pays exactly one object.
 local function runPromptSweep(core, settings)
 	if promptSweepDone then
 		return true
@@ -450,13 +458,26 @@ local function runPromptSweep(core, settings)
 			break
 		end
 
-		local targetCFrame = CFrame.new(object.part.Position + Vector3.new(0, tpHeight, 0))
-		character:PivotTo(targetCFrame)
-		core:enforcePosition(
-			targetCFrame,
-			preFireDelay + holdTime + confirmTimeout + 0.5
-		)
-		task.wait(preFireDelay)
+		-- Clustered objects (the three-register corners, slot-machine pairs)
+		-- are already inside the guard's 15-stud radius. Staying put skips the
+		-- teleport and its replication wait; one hold still pays one object.
+		local distance = (object.part.Position - root.Position).Magnitude
+		local stayPut = settings.promptCluster ~= false
+			and distance <= PROMPT_CLUSTER_RANGE
+
+		local targetCFrame
+		if stayPut then
+			targetCFrame = root.CFrame
+			core:enforcePosition(targetCFrame, holdTime + confirmTimeout + 0.5)
+		else
+			targetCFrame = CFrame.new(object.part.Position + Vector3.new(0, tpHeight, 0))
+			character:PivotTo(targetCFrame)
+			core:enforcePosition(
+				targetCFrame,
+				preFireDelay + holdTime + confirmTimeout + 0.5
+			)
+			task.wait(preFireDelay)
+		end
 
 		local taken = false
 		for attempt = 1, attempts do
@@ -475,7 +496,7 @@ local function runPromptSweep(core, settings)
 
 			-- The normal teleport lock is much shorter than the hold. Keep the
 			-- character pinned inside the guard's 15-stud radius for the whole
-			-- 3.4s, then refresh once more before the Event.
+			-- hold, then refresh once more before the Event.
 			core:enforcePosition(targetCFrame, holdTime + confirmTimeout + 0.5)
 
 			promptHold:FireServer(object.part)
@@ -503,14 +524,21 @@ local function runPromptSweep(core, settings)
 			end
 
 			-- A rejected Event cleared the server's pending hold, so a retry
-			-- has to repeat the full PromptHold + 3.4s sequence.
+			-- has to repeat the full PromptHold + hold sequence.
 			if attempt < attempts then
-				character:PivotTo(targetCFrame)
-				core:enforcePosition(
-					targetCFrame,
-					preFireDelay + holdTime + confirmTimeout + 0.5
-				)
-				task.wait(preFireDelay)
+				if stayPut then
+					core:enforcePosition(
+						targetCFrame,
+						holdTime + confirmTimeout + 0.5
+					)
+				else
+					character:PivotTo(targetCFrame)
+					core:enforcePosition(
+						targetCFrame,
+						preFireDelay + holdTime + confirmTimeout + 0.5
+					)
+					task.wait(preFireDelay)
+				end
 			end
 		end
 

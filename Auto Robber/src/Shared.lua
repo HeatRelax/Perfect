@@ -72,13 +72,19 @@ Shared.settings = {
 
 		-- Custom prompt objects (ATMs, slot machines, safes, diamond boxes,
 		-- TVs, cash registers) use ReplicatedStorage.PromptHold plus the
-		-- object's Event. The legit client holds 10 * 0.34 = 3.4s; the server
-		-- guard requires at least 2.57s and rejects anything outside 15
-		-- studs. promptHold is clamped to 3.4-10s so a misconfiguration cannot
-		-- fall below the guard's minimum or past its 13.4s ceiling.
+		-- object's Event. The legit client's visual hold is 10 * 0.34 = 3.4s;
+		-- the server guard only requires 2.57s. Live tests put the practical
+		-- floor near 2.6s, so promptHold defaults to 2.8s for a safe margin.
+		-- It is clamped to 2.8-10s so a misconfiguration cannot fall below the
+		-- guard's minimum or past its 13.4s ceiling.
 		promptEnabled = true,
-		promptHold = 3.4,
+		promptHold = 2.8,
 		promptAttempts = 2,
+
+		-- When the next prompt object is already within 14 studs, hold from
+		-- the current position instead of teleporting. This clears the
+		-- three-register corners and slot-machine pairs from one spot.
+		promptCluster = true,
 	},
 
 	timing = {
