@@ -179,14 +179,31 @@ core:start()
 local function runRobbery(robbery)
 	if core:isRobberyDone(robbery.name) then
 		-- An abort marks the interrupted heist done before the flow unwinds.
-		-- Clear that flag here, or the next mini-heist sweep would see it and
+		-- Clear that flag here, or the next wallet check would see it and
 		-- stop the cycle.
 		return core:clearAbort()
+	end
+	-- Do not flush the wallet for a heist that is not available anyway.
+	if robbery.isAvailable and not robbery.isAvailable(core) then
+		return true
+	end
+	-- Deferred collection keeps loot in the bag. Bank it first only when this
+	-- heist's maximum payout would not fit in the wallet.
+	if not core:prepareForHeist(robbery.name, robbery.targetCash) then
+		return false
 	end
 	if robbery.run(core) then
 		return true
 	end
-	return core:consumeAbort()
+	if core:consumeAbort() then
+		return true
+	end
+	-- A real failure ends the cycle. Bank the queued loot when the core is
+	-- still healthy; a death or rejoin would lose it anyway.
+	if not core.stopped and not core.state.rejoining and not core:isDead() then
+		core:flushCollect("Banking queued loot before stopping...")
+	end
+	return false
 end
 
 local function findRobbery(name)
@@ -209,9 +226,13 @@ local function runShipPriority()
 	return runRobbery(Ship)
 end
 
--- Mini heists are always the first sweep of a fresh cycle, before Jewelry.
+-- Mini heists run only at the cycle boundaries: one sweep before Jewelry and
+-- one after the last heist. Per-robbery sweeps are deliberately gone so the
+-- heist chain never waits on a respawning pickup.
 if not MiniHeists.run(core) then
-	return
+	if not core:consumeAbort() then
+		return
+	end
 end
 
 for index, robbery in ipairs(robberies) do
@@ -234,12 +255,27 @@ for index, robbery in ipairs(robberies) do
 			return
 		end
 	end
+end
 
-	if not MiniHeists.run(core) then
+-- Final sweep, then one final bank for everything still in the bag. A failed
+-- sweep must not strand the queued loot, so the collect still runs whenever
+-- the core is healthy.
+if not MiniHeists.run(core) then
+	if not core:consumeAbort() then
 		return
 	end
 end
 
 if core:guard() then
-	core:rejoin("cycle")
+	local collected = core:flushCollect("Collecting all loot...")
+	local attempts = 1
+	while not collected and attempts < 3 and core:guard()
+		and core:getPendingTotal() > 0 do
+		attempts += 1
+		collected = core:flushCollect("Retrying collect...")
+	end
+	-- Never rejoin with loot still in the bag; the next server would lose it.
+	if core:getPendingTotal() <= 0 and core:guard() then
+		core:rejoin("cycle")
+	end
 end

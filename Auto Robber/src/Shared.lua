@@ -31,7 +31,7 @@ Shared.services = {
 }
 
 Shared.settings = {
-	-- Ship is checked before Casino, Bank, and mini-heist sweeps when docked.
+	-- Ship is checked before Casino and Bank when docked.
 	robberyOrder = { "Jewelry", "Club", "Ship", "Casino", "Bank" },
 	finalCFrame = CFrame.new(2137, 26, 363),
 
@@ -84,6 +84,15 @@ Shared.settings = {
 		promptEnabled = true,
 		promptHold = 2.8,
 		promptAttempts = 2,
+	},
+
+	-- Heist loot stays in the bag until it is banked at the criminal base.
+	-- Mad City's wallet holds $35,000, so a cycle only makes a base trip when
+	-- the next heist's maximum payout would not fit, plus one final trip.
+	heists = {
+		deferCollect = true,
+		walletCapacity = 35000,
+		walletSafety = 1000,
 	},
 
 	timing = {

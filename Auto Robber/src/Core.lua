@@ -191,6 +191,8 @@ function Core.new(shared, performance, stats)
 		abortReason = nil,
 		aborting = false,
 		doneRobberies = {},
+		pendingLoot = 0,
+		pendingKnown = false,
 	}
 	self.stepText = "Starting..."
 	self.stepLabel = nil
@@ -198,6 +200,7 @@ function Core.new(shared, performance, stats)
 	self.characterAddedConnection = nil
 	self.cameraConnection = nil
 	self.seasonRewardConnection = nil
+	self.antiAfkConnection = nil
 	self.noclipConnections = {}
 	self.positionLockCFrame = nil
 	self.positionLockUntil = 0
@@ -235,19 +238,29 @@ function Core:setStep(text)
 		self.state.robberyStartedAt = os.clock()
 
 		-- The bag HUD can still show the previous heist's amount for a while
-		-- after the instant collect teleport. Snapshot it so only this
-		-- heist's growth counts.
-		local statsHud = self.shared.getStatsHud()
-		local cashBagHud = statsHud and statsHud:FindFirstChild("CashBagHUD")
-		local bagVisible = cashBagHud and cashBagHud.Visible or false
-		local startLabel = self.shared.getCashLabel()
-		local startValue = bagVisible and startLabel
-			and self.shared.parseCash(startLabel.Text) or nil
+		-- after a collect teleport. In deferred mode that amount is exactly
+		-- the queued loot, so it is a known baseline and the settle wait can
+		-- be skipped. In immediate mode, snapshot the live bag and let
+		-- getHeistEarned settle it.
+		local defer = self:isDeferCollect()
+		local startValue
+		if defer then
+			self:syncPendingFromBag()
+			startValue = self:getPendingTotal()
+		else
+			local statsHud = self.shared.getStatsHud()
+			local cashBagHud = statsHud and statsHud:FindFirstChild("CashBagHUD")
+			local bagVisible = cashBagHud and cashBagHud.Visible or false
+			local startLabel = self.shared.getCashLabel()
+			startValue = bagVisible and startLabel
+				and self.shared.parseCash(startLabel.Text) or nil
+		end
 
 		self.state.cashWatch = targetText and {
 			target = targetText,
 			base = baseText,
 			bagStart = startValue,
+			settled = defer or nil,
 			startedAt = os.clock(),
 			lastProgressAt = os.clock(),
 			earnedChangedAt = os.clock(),
@@ -282,6 +295,62 @@ function Core:isRobberyDone(name)
 	return name ~= nil and self.state.doneRobberies[name] == true
 end
 
+-- Deferred collection keeps every heist's loot in the bag and banks it in as
+-- few base trips as the wallet allows. Setting heists.deferCollect = false
+-- restores the old collect-after-every-heist flow.
+function Core:isDeferCollect()
+	return not (self.settings.heists and self.settings.heists.deferCollect == false)
+end
+
+-- Live cash-bag value, or nil when the bag HUD is hidden or unavailable.
+function Core:getBagValue()
+	local statsHud = self.shared.getStatsHud()
+	local cashBagHud = statsHud and statsHud:FindFirstChild("CashBagHUD")
+	if not cashBagHud or not cashBagHud.Visible then
+		return nil
+	end
+	local label = self.shared.getCashLabel()
+	if not label then
+		return nil
+	end
+	return self.shared.parseCash(label.Text)
+end
+
+function Core:getPendingTotal()
+	return math.max(0, tonumber(self.state.pendingLoot) or 0)
+end
+
+-- The wallet's usable capacity, with a configurable safety margin so a late
+-- payout cannot be truncated at the exact limit.
+function Core:getWalletLimit()
+	local heists = self.settings.heists or {}
+	local capacity = tonumber(heists.walletCapacity) or 35000
+	local safety = math.max(0, tonumber(heists.walletSafety) or 0)
+	return math.max(0, capacity - safety)
+end
+
+-- A re-execution can start while the character still carries loot from the
+-- previous run. Adopt that bag once so the wallet check and the per-heist
+-- baseline do not treat it as this cycle's earnings.
+function Core:syncPendingFromBag()
+	if self.state.pendingKnown then
+		return
+	end
+	self.state.pendingKnown = true
+	local bagValue = self:getBagValue()
+	if bagValue and bagValue > self:getPendingTotal() then
+		self.state.pendingLoot = bagValue
+	end
+end
+
+function Core:clearPendingLoot()
+	self.state.pendingLoot = 0
+	-- Re-check the live bag next time. If the HUD still shows the just-banked
+	-- total for a frame, adopting it as the next baseline is safer than
+	-- treating it as fresh loot and instantly completing the next heist.
+	self.state.pendingKnown = false
+end
+
 -- Clear the abort flag and report whether the run can continue. Main calls
 -- this both for the aborted robbery and for a robbery that an abort already
 -- marked done, so the rest of the cycle never inherits the flag.
@@ -305,8 +374,8 @@ end
 -- heist's amount when a new heist starts, so the first moments are spent
 -- settling on a baseline: whatever the bag shows then is treated as stale and
 -- only later growth (or a reset below the baseline) counts as this round's
--- loot. The actual bag value drives completion, so a partial baseline never
--- hides the real cap.
+-- loot. Deferred mode skips the settle wait because the queued total is the
+-- exact baseline, and the earned delta (not the total bag) drives completion.
 function Core:getHeistEarned()
 	local watch = self.state.cashWatch
 	if not watch then
@@ -382,6 +451,11 @@ end
 function Core:hasCash(targetText)
 	local watch = self.state.cashWatch
 	if not watch or watch.target ~= targetText then
+		-- Deferred loot from earlier heists is still in the bag, so the total
+		-- bag value can no longer answer this question.
+		if self:isDeferCollect() and self:getPendingTotal() > 0 then
+			return false
+		end
 		return self.shared.hasCash(targetText)
 	end
 
@@ -398,18 +472,28 @@ function Core:hasCash(targetText)
 	local flat = now - (watch.earnedChangedAt or now)
 	local timing = self.settings.timing
 
-	-- The bag itself must reach the heist's known maximum (the game cannot
-	-- pay more) and it must have changed since the baseline, so a stale bag
-	-- from an earlier round cannot complete this one.
-	if fresh and value and value >= maxTarget and flat >= (timing.maxConfirmTime or 0.3) then
+	-- In immediate mode the bag starts empty each round, so its total value
+	-- is the round's loot. Deferred mode must use the earned delta because
+	-- earlier heists' loot is still in the bag.
+	local reached = earned
+	if not self:isDeferCollect() and value then
+		reached = value
+	end
+
+	-- This heist's payout must reach its known maximum (the game cannot pay
+	-- more) and the bag must have grown since the baseline, so either a stale
+	-- bag or loot queued by an earlier heist cannot complete this one.
+	if maxTarget > 0 and fresh and reached >= maxTarget
+		and flat >= (timing.maxConfirmTime or 0.3) then
 		return true
 	end
 
-	-- Without VIP the round caps at the base payout. Collect it once the bag
-	-- has stopped growing. Heists that must reach their full target (Jewelry)
-	-- skip this shortcut because their loot restocks and can keep filling.
-	if not watch.requireMax and fresh and value and value >= baseTarget
-		and flat >= (timing.baseCapTimeout or 2) then
+	-- Without VIP the round caps at the base payout. Collect it once the
+	-- payout stops growing. Heists that must reach their full target
+	-- (Jewelry) skip this shortcut because their loot restocks and can keep
+	-- filling.
+	if not watch.requireMax and baseTarget > 0 and fresh
+		and reached >= baseTarget and flat >= (timing.baseCapTimeout or 2) then
 		return true
 	end
 
@@ -988,6 +1072,12 @@ function Core:stop()
 		self.seasonRewardConnection:Disconnect()
 		self.seasonRewardConnection = nil
 	end
+	if self.antiAfkConnection then
+		pcall(function()
+			self.antiAfkConnection:Disconnect()
+		end)
+		self.antiAfkConnection = nil
+	end
 
 	-- A reload can stop a core while a noclip listener is still running.
 	-- Disconnect every listener so the old core cannot keep the shared
@@ -1288,6 +1378,24 @@ function Core:antiAfk()
 	end
 end
 
+-- Roblox fires Idled after 20 minutes without local input. The VirtualUser
+-- nudge resets that timer even while the character is farming and nobody is
+-- touching the client. The periodic nudge in idleAtBase stays as a backup.
+function Core:bindAntiAfk()
+	if self.antiAfkConnection then
+		return
+	end
+	local player = self.shared.getPlayer()
+	if not player then
+		return
+	end
+	self.antiAfkConnection = player.Idled:Connect(function()
+		if not self.stopped then
+			self:antiAfk()
+		end
+	end)
+end
+
 -- A tween left running during an abort would keep moving the character back
 -- toward the heist. Cancel it before parking at the base.
 function Core:cancelTween()
@@ -1308,6 +1416,18 @@ function Core:stopAllNoclip()
 	end
 	self.noclipConnections = {}
 	self:setNoclip(false)
+end
+
+-- True when the character is close enough to the criminal base for the game
+-- to bank the bag.
+function Core:isAtBase()
+	local root = self.shared.getRoot()
+	if not root then
+		return false
+	end
+	local base = self.settings.finalCFrame
+	local snapDistance = self.settings.idle.snapDistance or 5
+	return (root.Position - base.Position).Magnitude <= snapDistance
 end
 
 -- Park at the criminal base. Called once when an idle starts and again on
@@ -1414,6 +1534,15 @@ function Core:idleAtBase(isLocked, robberyName)
 
 	if self.stats then
 		self.stats:endIdle()
+	end
+
+	-- The idle park is the criminal-base collect point, so the game banks the
+	-- whole bag while the character waits here. Drop the queued total before
+	-- the cycle resumes; otherwise the next wallet check would flush an empty
+	-- bag and waste a trip. Keep it when the character never made it to the
+	-- base, so the next check still knows there is loot to bank.
+	if self:isAtBase() then
+		self:clearPendingLoot()
 	end
 
 	self.state.hiding = false
@@ -2417,6 +2546,166 @@ function Core:travel(destination, isLocked, label)
 	return true
 end
 
+-- Queue this heist's loot instead of making a base trip. The loot is already
+-- in the bag, so stats are recorded now; the actual bank happens when the
+-- wallet would overflow or at the end of the cycle.
+function Core:queueCollect(robberyName)
+	local watch = self.state.cashWatch
+	local earned = watch and watch.bestEarned or 0
+	local current = self:getHeistEarned()
+	if current > earned then
+		earned = current
+	end
+
+	local maxTarget = watch and self.shared.parseCash(watch.target) or 0
+	if maxTarget > 0 and earned > maxTarget then
+		earned = maxTarget
+	end
+	if earned < 0 then
+		earned = 0
+	end
+
+	local duration = self.state.robberyStartedAt
+		and (os.clock() - self.state.robberyStartedAt)
+		or 0
+
+	self.state.pendingLoot = self:getPendingTotal() + earned
+	self.state.pendingKnown = true
+
+	self.lastCollectEarned = earned
+	self.lastCollectHadProgress = earned > 0
+
+	if self.stats and earned > 0 then
+		self.stats:recordRobbery(robberyName, earned, duration)
+	end
+
+	if robberyName then
+		self:markRobberyDone(robberyName)
+	end
+
+	self.state.midHeist = false
+	self.state.currentRobbery = nil
+	self.state.robberyStartedAt = nil
+	self.state.cashWatch = nil
+	self.state.lastBagValue = nil
+
+	self:setStep(string.format(
+		"%s loot queued ($%s pending)",
+		robberyName or "Heist",
+		self.shared.formatNumber(self.state.pendingLoot)
+	))
+	return true
+end
+
+-- Bank the queued loot in one base trip. The base auto-collects the whole
+-- bag when the character is parked on finalCFrame, so deferred mode needs
+-- only the wallet-overflow trip and the final trip.
+function Core:flushCollect(label)
+	if self.state.aborted then
+		return false
+	end
+
+	self:syncPendingFromBag()
+	local pending = self:getPendingTotal()
+	if pending <= 0 then
+		return true
+	end
+
+	local cashBefore
+	if self.stats then
+		self.stats:updateCash()
+		cashBefore = self.stats:getCash()
+	end
+
+	local stepLabel = label or ("Collecting $"
+		.. self.shared.formatNumber(pending) .. " loot...")
+	if not self:teleportToBase(stepLabel) then
+		if self.state.aborted then
+			return false
+		end
+		if self.stats then
+			self.stats:recordEvent("Collect teleport failed ($"
+				.. self.shared.formatNumber(pending) .. " queued)")
+		end
+		return false
+	end
+
+	-- teleportToBase's guard may have idled at the base because another
+	-- player joined; that idle banks the bag and clears the queue.
+	if self:getPendingTotal() <= 0 then
+		return true
+	end
+
+	task.wait(self:getCollectWait())
+	self.state.midHeist = false
+
+	if self:isDead() then
+		self:rejoin()
+		return false
+	end
+
+	if self.stats then
+		self.stats:updateCash()
+		local cash = self.stats:getCash()
+		if cashBefore and cash and cash > cashBefore then
+			local paid = cash - cashBefore
+			-- A short payout means the bag was capped or a packet was late.
+			-- The per-heist loot was already recorded; this is diagnostics.
+			if paid + 1 < pending then
+				self.stats:recordEvent(string.format(
+					"Collect: paid %s of %s queued",
+					"$" .. self.shared.formatNumber(paid),
+					"$" .. self.shared.formatNumber(pending)
+				))
+			end
+		end
+	end
+
+	self:clearPendingLoot()
+	self:setStep("Collected $" .. self.shared.formatNumber(pending) .. " loot")
+	return true
+end
+
+-- Called before each heist. When the queued bag plus this heist's maximum
+-- payout would overflow the wallet, bank first. This is the only mid-cycle
+-- base trip; everything else waits for the final collect.
+function Core:prepareForHeist(name, targetText)
+	if not self:isDeferCollect() then
+		return true
+	end
+
+	self:syncPendingFromBag()
+	local pending = self:getPendingTotal()
+	if pending <= 0 then
+		return true
+	end
+
+	local target = self.shared.parseCash(targetText) or 0
+	local limit = self:getWalletLimit()
+	if pending + target <= limit then
+		return true
+	end
+
+	if self.stats then
+		self.stats:recordEvent(string.format(
+			"%s: wallet needs room (%s + %s > %s)",
+			tostring(name or "Heist"),
+			"$" .. self.shared.formatNumber(pending),
+			"$" .. self.shared.formatNumber(target),
+			"$" .. self.shared.formatNumber(limit)
+		))
+	end
+
+	local label = "Wallet limit - collecting $"
+		.. self.shared.formatNumber(pending) .. "..."
+	local collected = self:flushCollect(label)
+	if not collected and not self.state.aborted and not self.state.rejoining
+		and self:getPendingTotal() > 0 then
+		collected = self:flushCollect("Retrying collect...")
+	end
+	return collected
+end
+
 function Core:collect(label)
 	if self.state.aborted then
 		return false
@@ -2425,6 +2714,10 @@ function Core:collect(label)
 	local robberyName = self.state.currentRobbery
 	if not robberyName and label then
 		robberyName = label:match("Collecting (%a+) cash")
+	end
+
+	if self:isDeferCollect() then
+		return self:queueCollect(robberyName)
 	end
 
 	-- Snapshot the loot earned and the total cash right before the collect
@@ -2510,6 +2803,7 @@ function Core:start()
 	self:startCameraLock()
 	self:watchForDisconnects()
 	self:waitForGame()
+	self:bindAntiAfk()
 	self:createOverlay()
 	self:bindDeath()
 end
