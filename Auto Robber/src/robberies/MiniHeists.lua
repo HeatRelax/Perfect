@@ -569,11 +569,10 @@ local function runCashSweep(core, settings)
 end
 
 -- Custom-prompt sweep. Every object follows the same sequence as the legit
--- client: teleport within range (or stay put when already in range), fire
--- PromptHold with the part, hold, then fire the object's Event. The server
--- guard clears the pending hold on every Event, so a retry starts with a
--- fresh PromptHold. Clustered objects are cleared from one spot; one hold
--- still pays exactly one object.
+-- client: teleport directly above it, fire PromptHold with the part, hold,
+-- then fire the object's Event. The server guard clears the pending hold on
+-- every Event, so a retry starts with a fresh PromptHold. One hold pays
+-- exactly one object, so each object gets its own teleport and hold.
 local function runPromptSweep(core, settings)
 	if promptSweepDone then
 		return true
