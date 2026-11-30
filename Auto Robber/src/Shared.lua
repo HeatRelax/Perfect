@@ -62,31 +62,28 @@ Shared.settings = {
 
 		-- The server checks the player's replicated position, so each teleport
 		-- waits for the live ping before firing (preFireDelay is omitted on
-		-- purpose). A pickup is confirmed collected as soon as its model grows
-		-- the "Nope" child; polling stops right there and the sweep moves to
-		-- the next nearest pickup with no post delay.
+		-- purpose). Cash pickups are confirmed by the "Nope" marker; polling
+		-- stops as soon as the whole station group is marked.
 		confirmTimeout = 0.35,
 		pollInterval = 0.02,
 		fireAttempts = 2,
 		tpHeight = 3,
 
+		-- Cash pickups have no hold and accept every Event fired within 30
+		-- studs. When cashCluster is true, the sweep picks one station per
+		-- nearby group and fires every pickup in range together.
+		cashCluster = true,
+
 		-- Custom prompt objects (ATMs, slot machines, safes, diamond boxes,
-		-- TVs, cash registers) use ReplicatedStorage.PromptHold plus the
-		-- object's Event. The legit client's visual hold is 10 * 0.34 = 3.4s;
-		-- the server guard only requires 2.57s. Live tests put the practical
-		-- floor near 2.6s, so promptHold defaults to 2.8s for a safe margin.
-		-- It is clamped to 2.8-10s so a misconfiguration cannot fall below the
-		-- guard's minimum or past its 13.4s ceiling.
+		-- TVs, cash registers, Luggage) use ReplicatedStorage.PromptHold plus
+		-- the object's Event. The legit client's visual hold is 10 * 0.34 =
+		-- 3.4s; the server guard only requires 2.57s. Live tests put the
+		-- practical floor near 2.6s, so promptHold defaults to 2.8s for a safe
+		-- margin. It is clamped to 2.8-10s so a misconfiguration cannot fall
+		-- below the guard's minimum or past its 13.4s ceiling.
 		promptEnabled = true,
 		promptHold = 2.8,
 		promptAttempts = 2,
-
-		-- When the next prompt object is already within 14 studs, hold from
-		-- the current position. Otherwise pick a midpoint/centre that covers
-		-- as many nearby same-tier objects as possible. This clears the two
-		-- three-register corners, the 14-stud register pair, and both
-		-- slot-machine pairs from one spot each.
-		promptCluster = true,
 	},
 
 	timing = {

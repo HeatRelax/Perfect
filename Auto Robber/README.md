@@ -212,35 +212,37 @@ rejoin anyway. The cycle still ends with the usual rejoin.
 
 After every robbery, and once at the start of each cycle before Jewelry, the
 script sweeps the ten `$500` cash pickups under
-`workspace.ObjectSelection.Cash`. Each pickup is a `Cash` model containing a
-`CashReward` IntValue and a `Cash` MeshPart whose `Cash` script exposes an
+`workspace.ObjectSelection.Cash` (the Season 1 map currently exposes eight;
+the sweep scans whatever is present). Each pickup is a `Cash` model containing
+a `CashReward` IntValue and a `Cash` MeshPart whose `Cash` script exposes an
 `Event` RemoteEvent.
 
-The server only accepts a pickup when the player is close to it, so the sweep
-teleports onto the nearest available pickup, waits one live round trip
-(`core:getBaseWait()`) for the new position to replicate, and fires the event
-with the pickup part. It then polls the model for the `Nope` child the server
-adds when a pickup is claimed (`Cash.Nope.Cash.Event`). As soon as `Nope`
-appears the pickup counts as collected and the sweep instantly heads for the
-next closest one — there is no fixed post-fire delay. If the server does not
-mark the pickup within `miniHeists.confirmTimeout` (0.35s), the sweep
-re-teleports and retries up to `miniHeists.fireAttempts` (2) times before
-moving on. The pickup list is re-scanned every step, so the sweep always
-targets the closest pickup that is still available, including one that
-respawned mid-sweep.
+The server accepts a pickup when the player is within 30 studs, and pickups
+have no hold, so every Event fired from one spot is independent. The sweep
+picks one station that covers the nearest pickup plus as many nearby pickups
+as possible (Season 2's ten form two groups of four plus a pair), waits one
+live round trip (`core:getBaseWait()`) for the position to replicate, then
+fires the whole group. It polls the models for the `Nope` marker the server
+adds when a pickup is claimed (`Cash.Nope.Cash.Event`); a member still open
+after `miniHeists.confirmTimeout` (0.35s) is re-fired from the same pinned
+station up to `miniHeists.fireAttempts` (2) times. The pickup list is
+re-scanned every step, so the sweep always targets the closest pickup that is
+still available, including one that respawned mid-sweep.
 
 Pickups respawn after roughly 20-60 seconds, so each sweep takes whatever is
 available at that boundary without delaying the robbery cycle. A sweep also
 stops early if another player joins; the next robbery then idles until the
-server is solo again. Settings live in `Shared.settings.miniHeists`.
+server is solo again. Settings live in `Shared.settings.miniHeists`
+(`cashCluster`, `confirmTimeout`, `fireAttempts`).
 
 ### Prompt mini heists
 
 After the cash pickups, the sweep also clears the custom-proximity-prompt
-objects that pay well: two ATMs (`$1,000` each), four slot machines
-(`$1,000`), three safes (`$1,000`), three diamond boxes (`$1,000`), two TVs
-(`$500`), and eleven cash registers (`$500`). The single `$100` tip jar is
-skipped.
+objects that pay well: ATMs (`$1,000`), slot machines (`$1,000`), safes
+(`$1,000`), diamond boxes (`$1,000`-`$2,500`), TVs (`$500`), cash registers
+(`$500`), and Season 2's five Luggage pieces (`$300` each). The single `$100`
+tip jar is skipped. The real payout is read from each model's `CashReward`
+when it has one, so the priority order follows the live values.
 
 These objects do not use a `ProximityPrompt`. Each has a part (`ATM`,
 `SlotMachine`, `SmashCash`, or `StealTV`) with a same-named `Script` that
@@ -255,21 +257,21 @@ It keeps the character pinned on the target for the whole hold and treats a
 part renamed to `Nope` as collected. It never fires the `Event` early, so it
 cannot build the guard's four-strikes-in-300s kick.
 
-When the next object is already within 14 studs, the sweep holds from its
-current position instead of teleporting. Otherwise, if nearby same-tier
-objects can share a standing spot, it picks a midpoint/centre that covers the
-whole group and clears them all from there. This covers the two three-register
-corners, the 14-stud register pair, and both slot-machine pairs. One hold still
-pays exactly one object: firing two Events from the same hold pays only the
-first, because the guard consumes the hold on the first `Event`. Two
-`PromptHold` calls cannot overlap either, since the second replaces the first.
+The guard stores one pending hold per player and consumes it on the first
+`Event`, so two prompt objects can never be robbed at the same time. A second
+`PromptHold` replaces the first, and firing two Events from one hold pays only
+the first. The sweep therefore teleports directly above each object, waits for
+the position to replicate, holds once, and moves on as soon as the part is
+renamed to `Nope`. That is the fastest safe sequence: the only unavoidable
+cost is the 2.8s hold plus one round trip to confirm the payout.
 
-The `$1,000` objects and TVs run first; cash registers run as a second pass.
-Only one prompt pass runs per server visit, because `Main.lua` rejoins after
-the cycle. Slot machines only reset when
-`ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not on a timer.
+Tier 1 (ATMs, slot machines, safes, diamond boxes and TVs) runs first; cash
+registers then Luggage run as a second pass. Only one prompt pass runs per
+server visit, because `Main.lua` rejoins after the cycle. Slot machines only
+reset when `ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not
+on a timer.
 Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
-`promptAttempts`, `promptCluster`).
+`promptAttempts`).
 
 ## Teleport lock
 

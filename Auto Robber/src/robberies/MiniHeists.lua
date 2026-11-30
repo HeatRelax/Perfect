@@ -18,15 +18,15 @@
 					Cash (Script)
 						Event (RemoteEvent)
 
-	The server only accepts the event when the player is close to the pickup,
-	so the sweep teleports onto the nearest one, fires, then polls for the
-	"Nope" marker. The moment it appears the pickup is confirmed collected and
-	the sweep moves straight to the next nearest pickup, with no fixed
-	post-fire delay.
+	The server accepts the event when the player is within 30 studs, and
+	pickups have no hold, so a single station can fire a whole nearby group.
+	The sweep picks the largest group it can cover, fires them together, then
+	polls for the "Nope" markers. A pickup that is still open after the timeout
+	is re-fired from the same pinned station.
 
-	Prompt objects (ATMs, slot machines, safes, diamond boxes, TVs and cash
-	registers) use the game's custom proximity-prompt flow instead of a
-	ProximityPrompt:
+	Prompt objects (ATMs, slot machines, safes, diamond boxes, TVs, cash
+	registers and Season 2 Luggage) use the game's custom proximity-prompt
+	flow instead of a ProximityPrompt:
 
 		workspace.ObjectSelection.ATM (Model)
 			ATM (Part)
@@ -40,6 +40,11 @@
 	(Bright red / Bright violet). The sweep uses a 2.8s hold: far enough above
 	2.57s to survive event-dispatch jitter, but 0.6s faster than the visual
 	hold. On success the part is renamed to "Nope".
+
+	The prompt guard stores one pending hold per player and consumes it on the
+	first Event, so two prompt objects can never be robbed at the same time.
+	The sweep therefore teleports directly above each object, holds once, and
+	moves on as soon as the "Nope" marker appears.
 ]]
 
 local MiniHeists = {}
@@ -52,12 +57,14 @@ local CRIMINAL_VIOLET = BrickColor.new("Bright violet")
 -- 2.8s are reliable. The legit client's visual hold is 3.4s.
 local PROMPT_HOLD = 2.8
 local PROMPT_RANGE = 15
--- Stay put when the next object is already inside this radius. One stud of
--- margin keeps the guard's 15-stud check satisfied while the hold is pinned.
-local PROMPT_CLUSTER_RANGE = PROMPT_RANGE - 1
+-- Cash pickups have no hold and accept every Event fired within 30 studs, so
+-- a station can cover a wider group. Two studs of margin keep a shared spot
+-- safely inside that check.
+local CASH_STATION_RANGE = 28
 
 -- Only the objects that pay enough to justify a prompt hold. The $100 TipJar
--- is deliberately absent. Tier 1 runs before the cash registers (tier 2).
+-- is deliberately absent. Tier 1 runs before the cash registers and Luggage
+-- (tier 2). The real payout is read from the model's CashReward when present.
 local PROMPT_OBJECTS = {
 	ATM = { part = "ATM", reward = 1000, tier = 1 },
 	SlotMachine = { part = "SlotMachine", reward = 1000, tier = 1 },
@@ -65,6 +72,7 @@ local PROMPT_OBJECTS = {
 	DiamondBox = { part = "SmashCash", reward = 1000, tier = 1 },
 	TV = { part = "StealTV", reward = 500, tier = 1 },
 	CashRegister = { part = "SmashCash", reward = 500, tier = 2 },
+	Luggage = { part = "SmashCash", reward = 300, tier = 2 },
 }
 
 -- One prompt pass is enough for a server visit: Main.lua rejoins after the
@@ -128,19 +136,6 @@ local function nearestPickup(core, pickups, used)
 		end
 	end
 	return best
-end
-
--- Poll the model until the server marks it taken. Returns true on the frame
--- the "Nope" structure shows up, false if the timeout expires first.
-local function waitForTaken(pickup, timeout, pollInterval)
-	local deadline = os.clock() + timeout
-	while os.clock() < deadline do
-		if isTaken(pickup.model) then
-			return true
-		end
-		task.wait(pollInterval)
-	end
-	return isTaken(pickup.model)
 end
 
 -- The object script is a direct child of the prompt part and exposes an
@@ -210,44 +205,28 @@ local function isPromptTaken(object)
 end
 
 -- Tier 1 (ATMs, slot machines, safes, diamond boxes, TVs) runs before the
--- cash registers. Within a tier the higher payout wins, then the nearest
--- object. The list is re-scanned every step so a reset object can rejoin.
--- When a station group is active, its remaining members are cleared first.
-local function bestPromptObject(root, objects, used, preferred)
+-- cash registers and Luggage. Within a tier the higher payout wins, then the
+-- nearest object. The list is re-scanned every step so a reset object can
+-- rejoin.
+local function bestPromptObject(root, objects, used)
 	if not root then
 		return nil
 	end
 
-	local function pick(list)
-		local best, bestScore, bestDistance
-		for _, object in ipairs(list) do
-			if not used[object.part] and not isPromptTaken(object) then
-				local distance = (object.part.Position - root.Position).Magnitude
-				local score = object.tier * 1000000 - object.reward
-				if not bestScore or score < bestScore
-					or (score == bestScore and distance < bestDistance) then
-					best = object
-					bestScore = score
-					bestDistance = distance
-				end
+	local best, bestScore, bestDistance
+	for _, object in ipairs(objects) do
+		if not used[object.part] and not isPromptTaken(object) then
+			local distance = (object.part.Position - root.Position).Magnitude
+			local score = object.tier * 1000000 - object.reward
+			if not bestScore or score < bestScore
+				or (score == bestScore and distance < bestDistance) then
+				best = object
+				bestScore = score
+				bestDistance = distance
 			end
 		end
-		return best
 	end
-
-	if preferred then
-		local group = {}
-		for _, object in ipairs(objects) do
-			if preferred[object.part] then
-				group[#group + 1] = object
-			end
-		end
-		local best = pick(group)
-		if best then
-			return best
-		end
-	end
-	return pick(objects)
+	return best
 end
 
 -- Smallest enclosing circle centre in the XZ plane. The optimum is always
@@ -301,26 +280,16 @@ local function stationCentre(points)
 	return bestX, bestZ
 end
 
--- Pick one standing spot that covers the anchor and as many nearby same-tier
--- objects as possible. The station is above the highest part, so the guard's
--- 15-stud check sees the same short vertical offset as a normal teleport.
-local function findPromptStation(anchor, objects, used, tpHeight)
-	local anchorPosition = anchor.part.Position
-	local candidates = {}
-	for _, object in ipairs(objects) do
-		if object ~= anchor
-			and object.tier == anchor.tier
-			and not used[object.part]
-			and not isPromptTaken(object)
-			and (object.part.Position - anchorPosition).Magnitude
-				<= PROMPT_CLUSTER_RANGE * 2 then
-			candidates[#candidates + 1] = object
-		end
-	end
+-- Pick the largest subset of nearby items that fits inside one station circle
+-- of `range`. Every item must expose a `.part` BasePart. The station sits
+-- above the highest part, so the same short vertical offset is used as a
+-- normal teleport.
+local function bestStationGroup(anchor, candidates, range, tpHeight)
 	if #candidates == 0 then
 		return nil
 	end
 
+	local anchorPosition = anchor.part.Position
 	table.sort(candidates, function(a, b)
 		return (a.part.Position - anchorPosition).Magnitude
 			< (b.part.Position - anchorPosition).Magnitude
@@ -341,8 +310,8 @@ local function findPromptStation(anchor, objects, used, tpHeight)
 		if #group > 1 then
 			local points = {}
 			local maxY = -math.huge
-			for _, object in ipairs(group) do
-				local position = object.part.Position
+			for _, item in ipairs(group) do
+				local position = item.part.Position
 				points[#points + 1] = position
 				if position.Y > maxY then
 					maxY = position.Y
@@ -357,7 +326,7 @@ local function findPromptStation(anchor, objects, used, tpHeight)
 					maxDistance = distance
 				end
 			end
-			if maxDistance <= PROMPT_CLUSTER_RANGE
+			if maxDistance <= range
 				and (not bestGroup
 					or #group > #bestGroup
 					or (#group == #bestGroup and maxDistance < bestMax)) then
@@ -371,6 +340,25 @@ local function findPromptStation(anchor, objects, used, tpHeight)
 		return nil
 	end
 	return bestStation, bestGroup
+end
+
+-- Cash pickups are independent and have no hold, so a station can cover a
+-- wide group. The server accepts every Event fired within 30 studs.
+local function findCashStation(anchor, pickups, used, tpHeight)
+	local anchorPosition = anchor.part.Position
+	local candidates = {}
+	for _, pickup in ipairs(pickups) do
+		if pickup ~= anchor
+			and not used[pickup.model]
+			and not isTaken(pickup.model)
+			and pickup.part.Parent == pickup.model
+			and pickup.event.Parent
+			and (pickup.part.Position - anchorPosition).Magnitude
+				<= CASH_STATION_RANGE * 2 then
+			candidates[#candidates + 1] = pickup
+		end
+	end
+	return bestStationGroup(anchor, candidates, CASH_STATION_RANGE, tpHeight)
 end
 
 local function isCriminal(player)
@@ -437,7 +425,6 @@ local function runCashSweep(core, settings)
 		if not pickup then
 			break
 		end
-		used[pickup.model] = true
 
 		local character = core.shared.getCharacter()
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -445,39 +432,110 @@ local function runCashSweep(core, settings)
 			break
 		end
 
-		local targetCFrame = CFrame.new(pickup.part.Position + Vector3.new(0, tpHeight, 0))
-		character:PivotTo(targetCFrame)
-		core:enforcePosition(targetCFrame, core.settings.movement.teleportLockTime)
-		task.wait(preFireDelay)
-
-		-- Fire, then poll for the "Nope" marker. If the server rejected the
-		-- attempt (the position may not have replicated yet), re-teleport and
-		-- try again. Move on the instant the pickup is confirmed taken.
-		local taken = false
-		for attempt = 1, fireAttempts do
-			if isTaken(pickup.model) then
-				break
+		-- Cash pickups have no hold, so every Event fired within 30 studs is
+		-- accepted independently. Pick one station that covers the anchor and
+		-- as many nearby pickups as possible, then fire the whole group.
+		local group
+		local targetCFrame
+		local distance = (pickup.part.Position - root.Position).Magnitude
+		if settings.cashCluster ~= false and distance <= CASH_STATION_RANGE then
+			targetCFrame = root.CFrame
+			group = { pickup }
+			for _, other in ipairs(pickups) do
+				if other ~= pickup
+					and not used[other.model]
+					and not isTaken(other.model)
+					and other.part.Parent == other.model
+					and other.event.Parent
+					and (other.part.Position - root.Position).Magnitude
+						<= CASH_STATION_RANGE then
+					group[#group + 1] = other
+				end
 			end
-			if pickup.part.Parent ~= pickup.model or not pickup.event.Parent then
-				break
+			core:enforcePosition(targetCFrame, preFireDelay + confirmTimeout + 0.5)
+		else
+			local station, stationGroup
+			if settings.cashCluster ~= false then
+				station, stationGroup = findCashStation(pickup, pickups, used, tpHeight)
 			end
-
-			pickup.event:FireServer(pickup.part)
-			taken = waitForTaken(pickup, confirmTimeout, pollInterval)
-			if taken then
-				break
+			if station then
+				targetCFrame = CFrame.new(station)
+				group = stationGroup
+			else
+				targetCFrame = CFrame.new(pickup.part.Position + Vector3.new(0, tpHeight, 0))
+				group = { pickup }
 			end
+			character:PivotTo(targetCFrame)
+			core:enforcePosition(
+				targetCFrame,
+				preFireDelay + confirmTimeout + 0.5
+			)
+			task.wait(preFireDelay)
+		end
 
-			if attempt < fireAttempts then
-				character:PivotTo(targetCFrame)
-				core:enforcePosition(targetCFrame, core.settings.movement.teleportLockTime)
-				task.wait(preFireDelay)
+		for _, member in ipairs(group) do
+			used[member.model] = true
+		end
+
+		-- Fire the whole group, then poll the "Nope" markers together. The
+		-- Events are independent, so none has to wait for another. A member
+		-- that is still open after the timeout is re-fired from the same
+		-- pinned station.
+		local pending = {}
+		for _, member in ipairs(group) do
+			if not isTaken(member.model)
+				and member.part.Parent == member.model
+				and member.event.Parent then
+				pending[#pending + 1] = member
 			end
 		end
 
-		if taken then
-			collected += 1
-			expected += pickup.reward
+		for attempt = 1, fireAttempts do
+			if #pending == 0 then
+				break
+			end
+			if attempt > 1 then
+				task.wait(preFireDelay)
+			end
+			core:enforcePosition(
+				targetCFrame,
+				preFireDelay + confirmTimeout + 0.5
+			)
+			for _, member in ipairs(pending) do
+				member.event:FireServer(member.part)
+			end
+
+			local deadline = os.clock() + confirmTimeout
+			repeat
+				local allTaken = true
+				for _, member in ipairs(pending) do
+					if not isTaken(member.model) then
+						allTaken = false
+						break
+					end
+				end
+				if allTaken then
+					break
+				end
+				task.wait(pollInterval)
+			until os.clock() >= deadline
+
+			local stillPending = {}
+			for _, member in ipairs(pending) do
+				if not isTaken(member.model)
+					and member.part.Parent == member.model
+					and member.event.Parent then
+					stillPending[#stillPending + 1] = member
+				end
+			end
+			pending = stillPending
+		end
+
+		for _, member in ipairs(group) do
+			if isTaken(member.model) then
+				collected += 1
+				expected += member.reward
+			end
 		end
 	end
 
@@ -558,7 +616,6 @@ local function runPromptSweep(core, settings)
 
 	local noclipConnection = core:startNoclip(nil)
 	local used = {}
-	local stationParts
 	local collected = 0
 	local expected = 0
 	local aborted = false
@@ -586,23 +643,12 @@ local function runPromptSweep(core, settings)
 		end
 
 		objects = findPromptObjects(core)
-		local object = bestPromptObject(currentRoot, objects, used, stationParts)
+		local object = bestPromptObject(currentRoot, objects, used)
 		if not object then
 			completed = true
 			break
 		end
-		if stationParts and not stationParts[object.part] then
-			-- The preferred group is gone (taken or unavailable); stop
-			-- preferring it and fall back to the normal priority order.
-			stationParts = nil
-		end
 		used[object.part] = true
-		if stationParts then
-			stationParts[object.part] = nil
-			if next(stationParts) == nil then
-				stationParts = nil
-			end
-		end
 
 		local character = core.shared.getCharacter()
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -610,46 +656,16 @@ local function runPromptSweep(core, settings)
 			break
 		end
 
-		-- Clustered objects (the three-register corners, the 14-stud register
-		-- pair, the slot-machine pairs) can share one standing spot. When the
-		-- next object is already inside the guard's 15-stud radius, stay put.
-		-- Otherwise pick a station that covers the anchor plus as many nearby
-		-- same-tier objects as possible, so the whole group is cleared without
-		-- another teleport. One hold still pays exactly one object.
-		local distance = (object.part.Position - root.Position).Magnitude
-		local stayPut = settings.promptCluster ~= false
-			and distance <= PROMPT_CLUSTER_RANGE
-
-		local targetCFrame
-		if stayPut then
-			targetCFrame = root.CFrame
-			core:enforcePosition(targetCFrame, holdTime + confirmTimeout + 0.5)
-		else
-			local station, group
-			if settings.promptCluster ~= false then
-				station, group = findPromptStation(object, objects, used, tpHeight)
-			end
-			if station then
-				targetCFrame = CFrame.new(station)
-				stationParts = {}
-				for _, member in ipairs(group) do
-					if member ~= object then
-						stationParts[member.part] = true
-					end
-				end
-				if next(stationParts) == nil then
-					stationParts = nil
-				end
-			else
-				targetCFrame = CFrame.new(object.part.Position + Vector3.new(0, tpHeight, 0))
-			end
-			character:PivotTo(targetCFrame)
-			core:enforcePosition(
-				targetCFrame,
-				preFireDelay + holdTime + confirmTimeout + 0.5
-			)
-			task.wait(preFireDelay)
-		end
+		-- The guard only ever holds one prompt, so there is nothing to gain
+		-- from standing between two objects. Teleport straight above this
+		-- one, wait for the position to replicate, then hold.
+		local targetCFrame = CFrame.new(object.part.Position + Vector3.new(0, tpHeight, 0))
+		character:PivotTo(targetCFrame)
+		core:enforcePosition(
+			targetCFrame,
+			preFireDelay + holdTime + confirmTimeout + 0.5
+		)
+		task.wait(preFireDelay)
 
 		local taken = false
 		for attempt = 1, attempts do
@@ -698,19 +714,12 @@ local function runPromptSweep(core, settings)
 			-- A rejected Event cleared the server's pending hold, so a retry
 			-- has to repeat the full PromptHold + hold sequence.
 			if attempt < attempts then
-				if stayPut then
-					core:enforcePosition(
-						targetCFrame,
-						holdTime + confirmTimeout + 0.5
-					)
-				else
-					character:PivotTo(targetCFrame)
-					core:enforcePosition(
-						targetCFrame,
-						preFireDelay + holdTime + confirmTimeout + 0.5
-					)
-					task.wait(preFireDelay)
-				end
+				character:PivotTo(targetCFrame)
+				core:enforcePosition(
+					targetCFrame,
+					preFireDelay + holdTime + confirmTimeout + 0.5
+				)
+				task.wait(preFireDelay)
 			end
 		end
 
