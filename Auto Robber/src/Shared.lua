@@ -69,6 +69,16 @@ Shared.settings = {
 		pollInterval = 0.02,
 		fireAttempts = 2,
 		tpHeight = 3,
+
+		-- Custom prompt objects (ATMs, slot machines, safes, diamond boxes,
+		-- TVs, cash registers) use ReplicatedStorage.PromptHold plus the
+		-- object's Event. The legit client holds 10 * 0.34 = 3.4s; the server
+		-- guard requires at least 2.57s and rejects anything outside 15
+		-- studs. promptHold is clamped to 3.4-10s so a misconfiguration cannot
+		-- fall below the guard's minimum or past its 13.4s ceiling.
+		promptEnabled = true,
+		promptHold = 3.4,
+		promptAttempts = 2,
 	},
 
 	timing = {

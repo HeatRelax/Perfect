@@ -15,7 +15,7 @@ src/
     Ship.lua
     Casino.lua
     Bank.lua
-    MiniHeists.lua        fast sweep of the $500 map cash pickups
+    MiniHeists.lua        cash pickups and custom-prompt objects
 ```
 
 ## HUD
@@ -233,6 +233,33 @@ Pickups respawn after roughly 20-60 seconds, so each sweep takes whatever is
 available at that boundary without delaying the robbery cycle. A sweep also
 stops early if another player joins; the next robbery then idles until the
 server is solo again. Settings live in `Shared.settings.miniHeists`.
+
+### Prompt mini heists
+
+After the cash pickups, the sweep also clears the custom-proximity-prompt
+objects that pay well: two ATMs (`$1,000` each), four slot machines
+(`$1,000`), three safes (`$1,000`), three diamond boxes (`$1,000`), two TVs
+(`$500`), and eleven cash registers (`$500`). The single `$100` tip jar is
+skipped.
+
+These objects do not use a `ProximityPrompt`. Each has a part (`ATM`,
+`SlotMachine`, `SmashCash`, or `StealTV`) with a same-named `Script` that
+exposes an `Event` RemoteEvent. The legit client fires
+`ReplicatedStorage.PromptHold:FireServer(part)`, holds for
+`10 * 0.34 = 3.4s`, and then fires the object's `Event`. The server-side guard
+requires at least `2.57s` (`10 * 0.34 * 0.8 - 0.15`), rejects anything outside
+15 studs, and only accepts the Criminal team colors (`Bright red` and
+`Bright violet`). The sweep mirrors that flow, keeps the character pinned on
+the target for the whole hold, and treats a part renamed to `Nope` as
+collected. It never fires the `Event` early, so it cannot build the guard's
+four-strikes-in-300s kick.
+
+The `$1,000` objects and TVs run first; cash registers run as a second pass.
+Only one prompt pass runs per server visit, because `Main.lua` rejoins after
+the cycle. Slot machines only reset when
+`ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not on a timer.
+Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
+`promptAttempts`).
 
 ## Teleport lock
 
