@@ -256,10 +256,13 @@ part renamed to `Nope` as collected. It never fires the `Event` early, so it
 cannot build the guard's four-strikes-in-300s kick.
 
 When the next object is already within 14 studs, the sweep holds from its
-current position instead of teleporting. This clears the three-register
-corners and slot-machine pairs from one spot. One hold still pays exactly one
-object: firing two Events from the same hold pays only the first, because the
-guard consumes the hold on the first `Event`.
+current position instead of teleporting. Otherwise, if nearby same-tier
+objects can share a standing spot, it picks a midpoint/centre that covers the
+whole group and clears them all from there. This covers the two three-register
+corners, the 14-stud register pair, and both slot-machine pairs. One hold still
+pays exactly one object: firing two Events from the same hold pays only the
+first, because the guard consumes the hold on the first `Event`. Two
+`PromptHold` calls cannot overlap either, since the second replaces the first.
 
 The `$1,000` objects and TVs run first; cash registers run as a second pass.
 Only one prompt pass runs per server visit, because `Main.lua` rejoins after

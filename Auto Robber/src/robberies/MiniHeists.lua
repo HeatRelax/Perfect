@@ -212,25 +212,165 @@ end
 -- Tier 1 (ATMs, slot machines, safes, diamond boxes, TVs) runs before the
 -- cash registers. Within a tier the higher payout wins, then the nearest
 -- object. The list is re-scanned every step so a reset object can rejoin.
-local function bestPromptObject(root, objects, used)
+-- When a station group is active, its remaining members are cleared first.
+local function bestPromptObject(root, objects, used, preferred)
 	if not root then
 		return nil
 	end
 
-	local best, bestScore, bestDistance
-	for _, object in ipairs(objects) do
-		if not used[object.part] and not isPromptTaken(object) then
-			local distance = (object.part.Position - root.Position).Magnitude
-			local score = object.tier * 1000000 - object.reward
-			if not bestScore or score < bestScore
-				or (score == bestScore and distance < bestDistance) then
-				best = object
-				bestScore = score
-				bestDistance = distance
+	local function pick(list)
+		local best, bestScore, bestDistance
+		for _, object in ipairs(list) do
+			if not used[object.part] and not isPromptTaken(object) then
+				local distance = (object.part.Position - root.Position).Magnitude
+				local score = object.tier * 1000000 - object.reward
+				if not bestScore or score < bestScore
+					or (score == bestScore and distance < bestDistance) then
+					best = object
+					bestScore = score
+					bestDistance = distance
+				end
+			end
+		end
+		return best
+	end
+
+	if preferred then
+		local group = {}
+		for _, object in ipairs(objects) do
+			if preferred[object.part] then
+				group[#group + 1] = object
+			end
+		end
+		local best = pick(group)
+		if best then
+			return best
+		end
+	end
+	return pick(objects)
+end
+
+-- Smallest enclosing circle centre in the XZ plane. The optimum is always
+-- defined by one, two or three of the points, so testing every point, pair
+-- midpoint and triple circumcentre is exact for these small groups.
+local function stationCentre(points)
+	local bestX, bestZ, bestMax
+	local function consider(x, z)
+		local maxDistance = 0
+		for _, point in ipairs(points) do
+			local dx = point.X - x
+			local dz = point.Z - z
+			local distance = dx * dx + dz * dz
+			if distance > maxDistance then
+				maxDistance = distance
+			end
+		end
+		if not bestMax or maxDistance < bestMax then
+			bestX, bestZ, bestMax = x, z, maxDistance
+		end
+	end
+
+	for _, point in ipairs(points) do
+		consider(point.X, point.Z)
+	end
+	for i = 1, #points do
+		for j = i + 1, #points do
+			local a, b = points[i], points[j]
+			consider((a.X + b.X) / 2, (a.Z + b.Z) / 2)
+		end
+	end
+	for i = 1, #points do
+		for j = i + 1, #points do
+			for k = j + 1, #points do
+				local a, b, c = points[i], points[j], points[k]
+				local d = 2 * (a.X * (b.Z - c.Z)
+					+ b.X * (c.Z - a.Z)
+					+ c.X * (a.Z - b.Z))
+				if math.abs(d) > 0.0001 then
+					local a2 = a.X * a.X + a.Z * a.Z
+					local b2 = b.X * b.X + b.Z * b.Z
+					local c2 = c.X * c.X + c.Z * c.Z
+					consider(
+						(a2 * (b.Z - c.Z) + b2 * (c.Z - a.Z) + c2 * (a.Z - b.Z)) / d,
+						(a2 * (c.X - b.X) + b2 * (a.X - c.X) + c2 * (b.X - a.X)) / d
+					)
+				end
 			end
 		end
 	end
-	return best
+	return bestX, bestZ
+end
+
+-- Pick one standing spot that covers the anchor and as many nearby same-tier
+-- objects as possible. The station is above the highest part, so the guard's
+-- 15-stud check sees the same short vertical offset as a normal teleport.
+local function findPromptStation(anchor, objects, used, tpHeight)
+	local anchorPosition = anchor.part.Position
+	local candidates = {}
+	for _, object in ipairs(objects) do
+		if object ~= anchor
+			and object.tier == anchor.tier
+			and not used[object.part]
+			and not isPromptTaken(object)
+			and (object.part.Position - anchorPosition).Magnitude
+				<= PROMPT_CLUSTER_RANGE * 2 then
+			candidates[#candidates + 1] = object
+		end
+	end
+	if #candidates == 0 then
+		return nil
+	end
+
+	table.sort(candidates, function(a, b)
+		return (a.part.Position - anchorPosition).Magnitude
+			< (b.part.Position - anchorPosition).Magnitude
+	end)
+	while #candidates > 6 do
+		table.remove(candidates)
+	end
+
+	local bestGroup, bestStation, bestMax
+	local count = #candidates
+	for mask = 0, 2 ^ count - 1 do
+		local group = { anchor }
+		for i = 1, count do
+			if math.floor(mask / 2 ^ (i - 1)) % 2 == 1 then
+				group[#group + 1] = candidates[i]
+			end
+		end
+		if #group > 1 then
+			local points = {}
+			local maxY = -math.huge
+			for _, object in ipairs(group) do
+				local position = object.part.Position
+				points[#points + 1] = position
+				if position.Y > maxY then
+					maxY = position.Y
+				end
+			end
+			local x, z = stationCentre(points)
+			local station = Vector3.new(x, maxY + tpHeight, z)
+			local maxDistance = 0
+			for _, point in ipairs(points) do
+				local distance = (station - point).Magnitude
+				if distance > maxDistance then
+					maxDistance = distance
+				end
+			end
+			if maxDistance <= PROMPT_CLUSTER_RANGE
+				and (not bestGroup
+					or #group > #bestGroup
+					or (#group == #bestGroup and maxDistance < bestMax)) then
+				bestGroup = group
+				bestStation = station
+				bestMax = maxDistance
+			end
+		end
+	end
+	if not bestGroup then
+		return nil
+	end
+	return bestStation, bestGroup
 end
 
 local function isCriminal(player)
@@ -418,6 +558,7 @@ local function runPromptSweep(core, settings)
 
 	local noclipConnection = core:startNoclip(nil)
 	local used = {}
+	local stationParts
 	local collected = 0
 	local expected = 0
 	local aborted = false
@@ -445,12 +586,23 @@ local function runPromptSweep(core, settings)
 		end
 
 		objects = findPromptObjects(core)
-		local object = bestPromptObject(currentRoot, objects, used)
+		local object = bestPromptObject(currentRoot, objects, used, stationParts)
 		if not object then
 			completed = true
 			break
 		end
+		if stationParts and not stationParts[object.part] then
+			-- The preferred group is gone (taken or unavailable); stop
+			-- preferring it and fall back to the normal priority order.
+			stationParts = nil
+		end
 		used[object.part] = true
+		if stationParts then
+			stationParts[object.part] = nil
+			if next(stationParts) == nil then
+				stationParts = nil
+			end
+		end
 
 		local character = core.shared.getCharacter()
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -458,9 +610,12 @@ local function runPromptSweep(core, settings)
 			break
 		end
 
-		-- Clustered objects (the three-register corners, slot-machine pairs)
-		-- are already inside the guard's 15-stud radius. Staying put skips the
-		-- teleport and its replication wait; one hold still pays one object.
+		-- Clustered objects (the three-register corners, the 14-stud register
+		-- pair, the slot-machine pairs) can share one standing spot. When the
+		-- next object is already inside the guard's 15-stud radius, stay put.
+		-- Otherwise pick a station that covers the anchor plus as many nearby
+		-- same-tier objects as possible, so the whole group is cleared without
+		-- another teleport. One hold still pays exactly one object.
 		local distance = (object.part.Position - root.Position).Magnitude
 		local stayPut = settings.promptCluster ~= false
 			and distance <= PROMPT_CLUSTER_RANGE
@@ -470,7 +625,24 @@ local function runPromptSweep(core, settings)
 			targetCFrame = root.CFrame
 			core:enforcePosition(targetCFrame, holdTime + confirmTimeout + 0.5)
 		else
-			targetCFrame = CFrame.new(object.part.Position + Vector3.new(0, tpHeight, 0))
+			local station, group
+			if settings.promptCluster ~= false then
+				station, group = findPromptStation(object, objects, used, tpHeight)
+			end
+			if station then
+				targetCFrame = CFrame.new(station)
+				stationParts = {}
+				for _, member in ipairs(group) do
+					if member ~= object then
+						stationParts[member.part] = true
+					end
+				end
+				if next(stationParts) == nil then
+					stationParts = nil
+				end
+			else
+				targetCFrame = CFrame.new(object.part.Position + Vector3.new(0, tpHeight, 0))
+			end
 			character:PivotTo(targetCFrame)
 			core:enforcePosition(
 				targetCFrame,

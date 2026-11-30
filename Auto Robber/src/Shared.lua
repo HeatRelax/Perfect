@@ -82,8 +82,10 @@ Shared.settings = {
 		promptAttempts = 2,
 
 		-- When the next prompt object is already within 14 studs, hold from
-		-- the current position instead of teleporting. This clears the
-		-- three-register corners and slot-machine pairs from one spot.
+		-- the current position. Otherwise pick a midpoint/centre that covers
+		-- as many nearby same-tier objects as possible. This clears the two
+		-- three-register corners, the 14-stud register pair, and both
+		-- slot-machine pairs from one spot each.
 		promptCluster = true,
 	},
 
