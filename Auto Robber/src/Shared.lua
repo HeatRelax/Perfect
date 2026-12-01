@@ -88,11 +88,11 @@ Shared.settings = {
 		cashCluster = true,
 
 		-- A station placed in the middle of a house can cover every pickup
-		-- within 28 studs but still only claim one, because the server checks
-		-- each pickup from the player's actual position. After a group only
-		-- partly fills, each straggler is re-fired once from directly above
-		-- its own part. Raise this if a house pickup is still missed.
-		cashRetryAttempts = 1,
+		-- within 28 studs but still only claim one. After a group only partly
+		-- fills, each straggler is re-fired from directly above its own part.
+		-- Two attempts recover the extra house pickups without materially
+		-- delaying the sweep; set to 1 to save about a second per house.
+		cashRetryAttempts = 2,
 
 		-- Custom prompt objects (ATMs, slot machines, safes, diamond boxes,
 		-- TVs, cash registers) use ReplicatedStorage.PromptHold plus the
@@ -103,7 +103,12 @@ Shared.settings = {
 		-- below the guard's minimum or past its 13.4s ceiling.
 		promptEnabled = true,
 		promptHold = 2.8,
-		promptAttempts = 2,
+
+		-- One attempt is enough: across four live cycles every successful
+		-- object completed on the first hold, while rejected objects failed
+		-- both attempts. A second hold only doubles the time lost on a dead
+		-- object. Raise this to 2 if a server starts losing first holds.
+		promptAttempts = 1,
 
 		-- A prompt hold costs about 3s, so only objects that pay at least
 		-- this much are swept. The default drops the $500 TVs and cash

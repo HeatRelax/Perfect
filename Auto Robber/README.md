@@ -306,11 +306,11 @@ still available, including one that respawned mid-sweep.
 
 A station in the middle of a house can be within range of every pickup but
 still only claim one, so after a group only partly fills, each straggler is
-re-fired once from directly above its own part
-(`miniHeists.cashRetryAttempts`, default 1). This recovers the three house
-pickups per cluster that the shared station misses; the airport pair still
-completes in one group fire. The retry only runs for groups with more than
-one member and costs about one round trip per missed pickup.
+re-fired from directly above its own part up to
+`miniHeists.cashRetryAttempts` (default 2) times. This recovers the three
+house pickups per cluster that the shared station misses; the airport pair
+still completes in one group fire. The retry only runs for groups with more
+than one member and costs about one round trip per missed pickup.
 
 Pickups respawn after roughly 20-60 seconds, so each boundary sweep takes
 whatever is available without delaying the heist chain. Per-robbery sweeps are
@@ -357,6 +357,11 @@ the first. The sweep therefore teleports directly above each object, waits for
 the position to replicate, holds once, and moves on as soon as the part is
 renamed to `Nope`. That is the fastest safe sequence: the only unavoidable
 cost is the 2.8s hold plus one round trip to confirm the payout.
+
+`promptAttempts` defaults to `1`. Across four live cycles every success
+completed on the first hold, while rejected objects failed both attempts, so a
+retry only doubled the time lost. Raise it to `2` if first holds start failing
+on a server.
 
 Only one prompt pass runs per server visit, because `Main.lua` rejoins after
 the cycle. Higher-paying objects run first. Slot machines only reset when
