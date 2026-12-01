@@ -85,9 +85,12 @@ Criminals can no longer be selected directly. Every heist's first teleport
 calls `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")`,
 which forces a fresh respawn, and then writes the destination to
 `HumanoidRootPart.Position` for 50 frames. The server promotes the respawned
-character back to Criminals within about two seconds. This respawn race only
-runs when the bag is empty; `core:travel` banks any leftover loot first and
-falls back to the normal teleport if banking or the respawn fails.
+character back to Criminals within about two seconds. For main heists the
+respawn race only runs when the bag is empty; `core:travel` banks any leftover
+loot first and falls back to the normal teleport if banking or the respawn
+fails. Mini heists do not turn their pickups in, so they use the respawn race
+on every teleport and pass `ignoreBag = true`; queued main-heist loot still
+blocks the respawn.
 
 The collect/bank teleport is the same 50-frame position spam at
 `settings.finalCFrame` (2023, 26, 424), but without `SetTeam`, so banking never
@@ -171,11 +174,12 @@ Skips are recorded in the event log, for example
 
 ## Cycle
 
-1. Sweep the mini heists once, before Jewelry, then bank their loot.
+1. Sweep the mini heists once, before Jewelry. Mini-heist pickups are not
+   turned in, so the sweep does not make a bank trip.
 2. Run `robberyOrder` (Jewelry, Club, Ship; Casino and Bank are skipped by
    default), skipping heists that are already done or not available. Every
    heist banks at `2023, 26, 424` before the next heist starts.
-3. Sweep the mini heists once more after the last heist, then bank their loot.
+3. Sweep the mini heists once more after the last heist.
 4. Make one final safety bank if any loot remains.
 5. Rejoin for a fresh server.
 
@@ -194,9 +198,12 @@ fails, it falls back to the normal teleport instead of risking the loot.
 `core:flushCollect` and `core:collect` both refuse to clear the queue until
 `core:waitForBagEmpty()` confirms the bag HUD is empty.
 
-The mini-heist sweeps use the same respawn race for their first teleport, then
-bank any collected loot before the next heist. A sweep that collected something
-waits `miniHeists.bankSettle` (1s) for the bag HUD to catch up before banking.
+The mini-heist sweeps use the same respawn race on every teleport, not just
+the first. Their pickups are not turned in, so the sweep skips the bank trip;
+the bag value they leave behind is banked by the next main heist's pre-respawn
+check. Two consecutive respawn failures disable the race for the rest of the
+run and fall back to normal pivots. Queued main-heist loot still blocks the
+respawn and is banked before the sweep continues.
 
 Settings:
 
@@ -207,6 +214,8 @@ Settings:
 - `movement.respawnTeleport` (true) — use the SetTeam respawn race.
 - `movement.respawnTeleportFrames` (50) — position writes per respawn.
 - `movement.baseTeleportFrames` (50) — position writes per bank.
+- `miniHeists.respawnEveryTeleport` (true) — respawn on every mini-heist
+  teleport. Set to `false` to respawn only on the first move of a sweep.
 
 ## Anti-AFK
 
@@ -315,12 +324,14 @@ house pickups per cluster that the shared station misses; the airport pair
 still completes in one group fire. The retry only runs for groups with more
 than one member and costs about one round trip per missed pickup.
 
-The first teleport of each mini-heist run uses the same SetTeam respawn race
-as the main heists: the character respawns, the chosen station is written for
-50 frames, and the script waits for the Criminal promotion before firing. The
-one-shot flag is shared by the cash and prompt sweeps, so only the first move
-of the run respawns. Any loot collected by the sweep is banked at
-`2023, 26, 424` before the next heist can respawn the character.
+Every mini-heist teleport uses the same SetTeam respawn race as the main
+heists: the character respawns, the chosen station is written for 50 frames,
+and the script waits for the Criminal promotion before firing. Mini-heist
+pickups are not turned in, so the sweep skips the bank trip and keeps moving;
+the bag value left behind is banked by the next main heist's pre-respawn
+check. Two consecutive respawn failures disable the race for the rest of the
+run and fall back to normal pivots. Set
+`miniHeists.respawnEveryTeleport = false` to return to one respawn per sweep.
 
 Pickups respawn after roughly 20-60 seconds, so each boundary sweep takes
 whatever is available without delaying the heist chain. Per-robbery sweeps are
@@ -328,7 +339,7 @@ deliberately gone: waiting on a respawn between heists wastes more time than
 the pickups are worth. A sweep also stops early if another player joins; the
 next robbery then idles until the server is solo again. Settings live in
 `Shared.settings.miniHeists` (`cashCluster`, `cashRetryAttempts`,
-`confirmTimeout`, `fireAttempts`, `bankSettle`).
+`confirmTimeout`, `fireAttempts`, `respawnEveryTeleport`).
 
 ### Prompt mini heists
 

@@ -110,10 +110,11 @@ Shared.settings = {
 		-- nearby group and fires every pickup in range together.
 		cashCluster = true,
 
-		-- A sweep that collected loot waits this long for the bag HUD to
-		-- catch up before banking. The next heist respawns the character, so
-		-- a late pickup payout must be in the bag and banked first.
-		bankSettle = 1,
+		-- Mini heist pickups are not turned in. Every mini-heist teleport uses
+		-- the SetTeam respawn race by default; set this to false to respawn
+		-- only on the first teleport of a run. Queued main-heist loot still
+		-- blocks the respawn either way.
+		respawnEveryTeleport = true,
 
 		-- A station placed in the middle of a house can cover every pickup
 		-- within 28 studs but still only claim one. After a group only partly

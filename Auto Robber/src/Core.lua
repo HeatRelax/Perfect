@@ -705,23 +705,35 @@ end
 
 -- The first teleport of every heist uses the team-respawn race. SetTeam
 -- rebuilds the character, and writing the destination on every frame lands
--- the new character before server correction can pull it back. The bag must
--- be empty because the respawn destroys any unbanked loot.
-function Core:respawnTeleport(destination, label, isLocked)
+-- the new character before server correction can pull it back. Main heists
+-- require an empty bag because the respawn destroys unbanked loot. Mini
+-- heists pass options.ignoreBag = true: their pickups are not turned in, so
+-- only a non-zero queued total (main-heist loot) blocks the respawn.
+function Core:respawnTeleport(destination, label, isLocked, options)
 	if self.stopped or self.state.aborted then
 		return false
 	end
 	if not self:guard(isLocked) then
 		return false
 	end
-	if self:hasLootToLose() then
+
+	local ignoreBag = type(options) == "table" and options.ignoreBag == true
+
+	-- Queued main-heist loot is never sacrificed, even for a mini heist.
+	if self:getPendingTotal() > 0 then
 		return false
 	end
 
-	-- Catch a payout that replicated between the caller's check and now.
-	task.wait(self.settings.movement.respawnSettle or 0.2)
-	if self:hasLootToLose() then
-		return false
+	if not ignoreBag then
+		if self:hasLootToLose() then
+			return false
+		end
+
+		-- Catch a payout that replicated between the caller's check and now.
+		task.wait(self.settings.movement.respawnSettle or 0.2)
+		if self:hasLootToLose() then
+			return false
+		end
 	end
 
 	local position = destination

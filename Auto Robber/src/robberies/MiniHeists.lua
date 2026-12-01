@@ -391,22 +391,39 @@ local function isCriminal(player)
 	return color == CRIMINAL_RED or color == CRIMINAL_VIOLET
 end
 
--- The first mini-heist teleport uses the same SetTeam respawn race as the
--- main heists. The one-shot state is shared by the cash and prompt sweeps so
--- only the first teleport of a run respawns; every later move is normal.
+-- Mini heists do not turn their pickups in, so every mini-heist teleport can
+-- use the same SetTeam respawn race as the main heists. The live bag is
+-- deliberately ignored: those pickups are left unbanked, while queued
+-- main-heist loot still blocks the respawn inside Core. Two consecutive
+-- failures disable the race for the rest of the run so a broken SetTeam
+-- cannot stall the sweep. Set miniHeists.respawnEveryTeleport = false to
+-- respawn only on the first teleport again.
 local function tryRespawnTeleport(core, state, targetCFrame, label)
-	if not state or not state.respawnAvailable or not targetCFrame then
+	if not state or not targetCFrame or state.respawnDisabled then
 		return false
 	end
-	state.respawnAvailable = false
-
-	-- A respawn destroys the bag. If anything is still in it, keep the normal
-	-- teleport path and let the caller bank at the end of the sweep.
-	if core:hasLootToLose() then
+	local settings = core.settings.miniHeists or {}
+	if core.settings.movement.respawnTeleport == false then
+		return false
+	end
+	if settings.respawnEveryTeleport == false and state.respawnUsed then
 		return false
 	end
 
-	return core:respawnTeleport(targetCFrame.Position, label, nil)
+	local ok = core:respawnTeleport(targetCFrame.Position, label, nil, {
+		ignoreBag = true,
+	})
+	if ok then
+		state.respawnUsed = true
+		state.respawnFailures = 0
+		return true
+	end
+
+	state.respawnFailures = (state.respawnFailures or 0) + 1
+	if state.respawnFailures >= 2 then
+		state.respawnDisabled = true
+	end
+	return false
 end
 
 local function waitForPromptTaken(object, timeout, pollInterval)
@@ -527,30 +544,23 @@ local function runCashSweep(core, settings, state)
 			needsPivot = true
 		end
 
-		-- First teleport of the run: SetTeam respawn race. The respawned
-		-- character lands directly on the chosen station, so no extra pivot
-		-- is needed; refresh the character references afterwards.
+		-- Every station uses the SetTeam respawn race when it is available.
+		-- The respawned character lands directly on the chosen station, so no
+		-- extra pivot is needed; refresh the character references afterwards.
 		local respawned = tryRespawnTeleport(
 			core,
 			state,
 			targetCFrame,
 			"Mini heist respawn..."
 		)
+		character = core.shared.getCharacter()
+		root = character and character:FindFirstChild("HumanoidRootPart")
+		if not character or not root then
+			break
+		end
 		if respawned then
-			character = core.shared.getCharacter()
-			root = character and character:FindFirstChild("HumanoidRootPart")
-			if not character or not root then
-				break
-			end
 			targetCFrame = CFrame.new(targetCFrame.Position)
 			needsPivot = false
-		elseif state and not state.respawnAvailable then
-			-- The attempt may have failed after a respawn; use the live body.
-			character = core.shared.getCharacter()
-			root = character and character:FindFirstChild("HumanoidRootPart")
-			if not character or not root then
-				break
-			end
 		end
 
 		if needsPivot then
@@ -757,9 +767,15 @@ local function runPromptSweep(core, settings, state)
 	end
 
 	local player = core.shared.getPlayer()
-	if not isCriminal(player)
-		and not (state and state.respawnAvailable) then
-		return true, 0
+	if not isCriminal(player) then
+		-- A respawn promotes the character back to Criminals. Only start the
+		-- sweep when that path is still available.
+		local canRespawn = core.settings.movement.respawnTeleport ~= false
+			and state
+			and not state.respawnDisabled
+		if not canRespawn then
+			return true, 0
+		end
 	end
 
 	local promptHold = core.services.replicatedStorage:FindFirstChild("PromptHold")
@@ -841,31 +857,27 @@ local function runPromptSweep(core, settings, state)
 		local objectPosition = object.part.Position
 		local targetCFrame = CFrame.new(objectPosition + Vector3.new(0, tpHeight, 0))
 
-		-- First teleport of the run: SetTeam respawn race. It also promotes
-		-- the character back to Criminals, which the prompt guard requires.
+		-- Every object uses the SetTeam respawn race when it is available.
+		-- The respawn also promotes the character back to Criminals, which
+		-- the prompt guard requires.
 		local respawned = tryRespawnTeleport(
 			core,
 			state,
 			targetCFrame,
 			"Mini heist respawn..."
 		)
+		character = core.shared.getCharacter()
+		root = character and character:FindFirstChild("HumanoidRootPart")
+		player = core.shared.getPlayer()
+		if not character or not root then
+			break
+		end
 		if respawned then
-			character = core.shared.getCharacter()
-			root = character and character:FindFirstChild("HumanoidRootPart")
-			player = core.shared.getPlayer()
-			if not character or not root then
-				break
-			end
 			targetCFrame = CFrame.new(targetCFrame.Position)
-		elseif state and not state.respawnAvailable then
-			-- The attempt may have failed after a respawn; use the live body.
-			character = core.shared.getCharacter()
-			root = character and character:FindFirstChild("HumanoidRootPart")
-			player = core.shared.getPlayer()
-			if not character or not root then
-				break
-			end
-			if not isCriminal(player) then
+		elseif not isCriminal(player) then
+			-- A partially completed respawn can leave the player on
+			-- Prisoners; the prompt guard only accepts Criminals.
+			if not core:waitForCriminal(2) then
 				break
 			end
 		end
@@ -1046,10 +1058,12 @@ function MiniHeists.run(core)
 		return false
 	end
 
-	-- One shared one-shot flag: only the first teleport of this run uses the
-	-- SetTeam respawn race, whether that teleport is for cash or a prompt.
+	-- Mini heists do not turn their pickups in, so every teleport can use the
+	-- SetTeam respawn race. The state only tracks failures and the optional
+	-- one-shot mode.
 	local sweepState = {
-		respawnAvailable = core.settings.movement.respawnTeleport ~= false,
+		respawnFailures = 0,
+		respawnDisabled = core.settings.movement.respawnTeleport == false,
 	}
 	local collected = 0
 
@@ -1067,14 +1081,12 @@ function MiniHeists.run(core)
 		return false
 	end
 
-	-- The next heist respawns the character, which clears the bag. Let the
-	-- last pickup payout replicate, then bank it before the cycle continues.
-	if collected > 0 then
-		task.wait(settings.bankSettle or 1)
-	end
-	if not core.stopped and not core:isDead() and not core:hasOtherPlayers()
-		and core:hasLootToLose() then
-		if not core:flushCollect("Banking mini heist loot...") then
+	-- Mini heist pickups are not turned in. Their bag value is left for the
+	-- next heist's pre-respawn bank; only queued main-heist loot has to be
+	-- banked here (and a non-zero queue blocks mini respawns anyway).
+	if core:getPendingTotal() > 0 and not core.stopped and not core:isDead()
+		and not core:hasOtherPlayers() then
+		if not core:flushCollect("Banking queued loot...") then
 			return false
 		end
 	end
