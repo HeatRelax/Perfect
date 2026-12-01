@@ -7,13 +7,13 @@ local Jewelry = {
 	lockWhenMissing = false,
 }
 
--- The store's boxes cluster around three counters. The server only accepts a
--- hit for a box near the player, so the farm teleports to each cluster and
--- fires every live box from there. This is the same route the friend's script
--- uses: three stations, three volleys per station.
+-- The request is the three predefined stations only, in this order:
+-- (-83, 31, 823), the same station again, then (-134, 26, 827). The server
+-- accepts a hit only for a box near the player, so the farm glides between
+-- these spots and fires every live box from each one.
 local STATIONS = {
 	Vector3.new(-83, 31, 823),
-	Vector3.new(-33, 30, 813),
+	Vector3.new(-83, 31, 823),
 	Vector3.new(-134, 26, 827),
 }
 
@@ -100,9 +100,10 @@ local function fireBoxes(remote, boxes)
 	return fired
 end
 
--- One station: teleport, let the position replicate, then fire every live box
--- `jewelryPasses` times. The position lock stays active through the settle and
--- the volleys so server position correction cannot drag the character away.
+-- One station: glide to it at 30 studs/s with a sine in/out ease and a shallow
+-- arc, let the position replicate, then fire every live box `jewelryPasses`
+-- times. The position lock stays active through the settle and the volleys so
+-- server position correction cannot drag the character away.
 local function sweepStation(core, isLocked, remote, folder, station, label)
 	local movement = core.settings.movement
 	local waitTime = math.max(core:getBaseWait(), movement.jewelryStationWait or 0.2)
@@ -110,7 +111,16 @@ local function sweepStation(core, isLocked, remote, folder, station, label)
 	local interval = math.max(0, movement.jewelryVolleyInterval or 0.1)
 	local target = CFrame.new(station)
 
-	if not core:pivot(target, isLocked, label) then
+	-- Release the previous station's lock before the glide; it would otherwise
+	-- fight the tween on RunService.Stepped.
+	core:releasePosition()
+	if not core:tweenTo(station, movement.jewelryTweenSpeed or 30, isLocked, {
+		style = movement.jewelryTweenStyle or "Sine",
+		direction = movement.jewelryTweenDirection or "InOut",
+		arcScale = movement.jewelryTweenArcScale or 0.08,
+		arcMax = movement.jewelryTweenArcMax or 6,
+		noclip = true,
+	}) then
 		return false
 	end
 	core:enforcePosition(target, waitTime + passes * interval + 0.2)
@@ -369,6 +379,7 @@ local function farm(core, isLocked)
 		"Jewelry",
 		timing.jewelryMaxFarmSeconds or timing.maxFarmSeconds
 	)
+	local deepSweepEnabled = movement.jewelryDeepSweep ~= false
 	local deepSweepAfter = math.max(1, math.floor(movement.jewelryDeepSweepAfter or 2))
 	local debug = getgenv().MadCityAutoRobberDebugJewelry
 	local start = os.clock()
@@ -474,7 +485,7 @@ local function farm(core, isLocked)
 			stalledCycles += 1
 		end
 
-		if stalledCycles >= deepSweepAfter then
+		if deepSweepEnabled and stalledCycles >= deepSweepAfter then
 			stalledCycles = 0
 			if not deepSweepNotified then
 				deepSweepNotified = true

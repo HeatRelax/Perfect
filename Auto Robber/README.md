@@ -81,12 +81,17 @@ Settings live in `Shared.settings.skipIntro`:
 - `enabled` (true) — remove the loadscreen/team menu and restore the HUD.
 - `hudSeconds` (15) — how long to keep re-enabling the HUD after join.
 
-Criminals can no longer be selected directly, so the script switches to
-`Prisoners` when it needs a fresh respawn while traveling to a heist. It then
-teleports straight to the heist; committing the robbery promotes the character
-back to Criminals. A living character is sent to the heist without any extra
-respawn. The criminal-base collect and idle teleports do not use this path:
-they are direct CFrame moves with a position lock.
+Criminals can no longer be selected directly. Every heist's first teleport
+calls `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")`,
+which forces a fresh respawn, and then writes the destination to
+`HumanoidRootPart.Position` for 50 frames. The server promotes the respawned
+character back to Criminals within about two seconds. This respawn race only
+runs when the bag is empty; `core:travel` banks any leftover loot first and
+falls back to the normal teleport if banking or the respawn fails.
+
+The collect/bank teleport is the same 50-frame position spam at
+`settings.finalCFrame` (2023, 26, 424), but without `SetTeam`, so banking never
+respawns the character or destroys the bag.
 
 Robbery cash targets (the four main heists use the doubled VIP values):
 
@@ -107,21 +112,22 @@ rest of the cycle, so that time is better spent starting a fresh server.
 averages about 38s (`~$158/s`), the lowest rate of the remaining heists. Set
 either flag to `false` to restore that heist.
 
-A robbery only counts loot that belongs to its own round. In the default
-deferred mode the bag already holds every earlier heist's loot, so the exact
-queued total is the baseline and the `bagSettleTime` wait is skipped. A round
-only completes when this heist's earned delta (current bag minus baseline)
-reaches its known maximum (the game can never pay more than the doubled
-target) and the bag has grown since the baseline. If the HUD drops to near
-zero, a fresh round started and its value is this round's loot; a drop to
-another large amount is just a different heist's stale bag, so the baseline
-moves instead. This is what stops a queued `$12,000` Club bag from instantly
-completing Casino as `+$8,000 (0s)` or Bank as `+$6,000 (0s)`.
+Every heist banks its bag immediately after the round, so the default is
+immediate mode (`Shared.settings.heists.deferCollect = false`). A robbery only
+counts loot that belongs to its own round: after arriving, the script waits
+`bagSettleTime` (1.5s) for the bag HUD to stop showing the previous heist's
+amount, treats whatever it shows as the stale baseline, and checks the total
+bag value against the target. A round only completes when this heist's earned
+delta (current bag minus baseline) reaches its known maximum (the game can
+never pay more than the doubled target) and the bag has grown since the
+baseline. If the HUD drops to near zero, a fresh round started and its value is
+this round's loot; a drop to another large amount is just a different heist's
+stale bag, so the baseline moves instead.
 
-Immediate mode (`Shared.settings.heists.deferCollect = false`) keeps the old
-behavior: after arriving, the script waits `bagSettleTime` (1.5s) for the bag
-HUD to stop showing the previous heist's amount, treats whatever it shows as
-the stale baseline, and checks the total bag value against the target.
+Deferred mode (`deferCollect = true`) is still available and keeps the old
+queue-everything behavior, but it must not be combined with the respawn race
+unless the bag is empty. The respawn teleport checks the bag itself and banks
+first whenever necessary.
 Jewelry keeps farming through empty periods: when every box is broken, the
 script keeps scanning until the store restocks, then continues firing. It only
 collects once the bag reaches the full target (or the Jewelry farm cap is
@@ -165,45 +171,42 @@ Skips are recorded in the event log, for example
 
 ## Cycle
 
-1. Sweep the mini heists once, before Jewelry.
+1. Sweep the mini heists once, before Jewelry, then bank their loot.
 2. Run `robberyOrder` (Jewelry, Club, Ship; Casino and Bank are skipped by
-   default), skipping heists that are already done or not available.
-3. Sweep the mini heists once more after the last heist.
-4. Bank every queued heist payout in one final base trip.
+   default), skipping heists that are already done or not available. Every
+   heist banks at `2023, 26, 424` before the next heist starts.
+3. Sweep the mini heists once more after the last heist, then bank their loot.
+4. Make one final safety bank if any loot remains.
 5. Rejoin for a fresh server.
 
-## Deferred collection and wallet
+## Per-heist banking and loot safety
 
-By default (`Shared.settings.heists.deferCollect = true`) a heist does not
-teleport to the collect point. When its target is reached, the script records
-the per-heist stats, adds the payout to the queued total, marks the heist done,
-and moves straight to the next heist. This removes the per-heist base trips.
+Every heist ends with `core:collect`, which frame-spams the collect position
+`settings.finalCFrame` (2023, 26, 424) for `movement.baseTeleportFrames` (50)
+frames, waits `core:getCollectWait()` (live ping + 300ms), and then waits for
+the live bag HUD to clear before returning. No `SetTeam` is used, so banking
+never respawns the character.
 
-Mad City's wallet holds `$35,000`. Before each heist,
-`core:prepareForHeist(name, target)` checks whether the queued total plus that
-heist's maximum payout would overflow the usable wallet
-(`walletCapacity - walletSafety`, default `$35,000 - $1,000`). If it would, the
-script makes one mid-cycle base trip with `core:flushCollect()`. With Casino
-and Bank skipped, the queued total (Jewelry `$10,000` + Club `$12,000` + Ship
-`$4,000` = `$26,000`) fits well under the `$34,000` usable limit, so no
-mid-cycle trip is needed. Enabling Bank adds `$6,000` (`$32,000` total), still
-under the limit. Enabling Casino as well brings the five-heist total to
-`$40,000`, so the check flushes once before Bank. Either way, the last heist's
-loot is banked by the final collect after the closing mini-heist sweep.
+The next heist's first teleport respawns the character. `core:travel` therefore
+checks `core:hasLootToLose()` (queued total plus the live bag) before using the
+respawn race. If anything is still in the bag, it banks first; if banking
+fails, it falls back to the normal teleport instead of risking the loot.
+`core:flushCollect` and `core:collect` both refuse to clear the queue until
+`core:waitForBagEmpty()` confirms the bag HUD is empty.
 
-`core:flushCollect(label)` is the only deferred-mode collect teleport. It
-parks on `settings.finalCFrame` for `core:getCollectWait()` (live ping plus
-300ms), verifies the cash HUD increase, clears the queue, and logs a short
-payout if the bag was capped. `core:idleAtBase()` also clears the queue because
-the idle park is the same base collect point, so waiting out another player
-banks the bag for free.
+The mini-heist sweeps use the same respawn race for their first teleport, then
+bank any collected loot before the next heist. A sweep that collected something
+waits `miniHeists.bankSettle` (1s) for the bag HUD to catch up before banking.
 
 Settings:
 
-- `heists.deferCollect` (true) — queue loot across heists instead of
-  collecting after each one. Set to `false` for the old behavior.
+- `heists.deferCollect` (false) — queue loot across heists instead of banking
+  after each one. The respawn race still refuses to run with a non-empty bag.
 - `heists.walletCapacity` (35000) — the game's wallet limit.
 - `heists.walletSafety` (1000) — headroom kept below the limit.
+- `movement.respawnTeleport` (true) — use the SetTeam respawn race.
+- `movement.respawnTeleportFrames` (50) — position writes per respawn.
+- `movement.baseTeleportFrames` (50) — position writes per bank.
 
 ## Anti-AFK
 
@@ -232,7 +235,7 @@ action: the four levers must be pushed to open the vault. The script fires
 them every `timing.leverRefire` (0.5s) until the bag starts growing, then
 stops and lets the game fill the bag. Bank, Club, and Ship do no actions at
 all: the character stays put until the bag reaches its determined amount, then
-the loot is queued for the cycle's base trip.
+the loot is banked at `2023, 26, 424` before the next heist.
 
 ## Ship
 
@@ -312,13 +315,20 @@ house pickups per cluster that the shared station misses; the airport pair
 still completes in one group fire. The retry only runs for groups with more
 than one member and costs about one round trip per missed pickup.
 
+The first teleport of each mini-heist run uses the same SetTeam respawn race
+as the main heists: the character respawns, the chosen station is written for
+50 frames, and the script waits for the Criminal promotion before firing. The
+one-shot flag is shared by the cash and prompt sweeps, so only the first move
+of the run respawns. Any loot collected by the sweep is banked at
+`2023, 26, 424` before the next heist can respawn the character.
+
 Pickups respawn after roughly 20-60 seconds, so each boundary sweep takes
 whatever is available without delaying the heist chain. Per-robbery sweeps are
 deliberately gone: waiting on a respawn between heists wastes more time than
 the pickups are worth. A sweep also stops early if another player joins; the
 next robbery then idles until the server is solo again. Settings live in
 `Shared.settings.miniHeists` (`cashCluster`, `cashRetryAttempts`,
-`confirmTimeout`, `fireAttempts`).
+`confirmTimeout`, `fireAttempts`, `bankSettle`).
 
 ### Prompt mini heists
 
@@ -373,14 +383,17 @@ Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
 object with its duration, position, attempt count, and result; the default is
 off.
 
-## Teleport lock
+## Teleport methods
 
-A single `PivotTo` can be undone a frame later by server position correction or
-physics, which is why teleports sometimes slid off the destination. Every
-travel, base, pivot, and mini-heist teleport now also registers its target
-with `core:enforcePosition(targetCFrame)`. While the lock is active, a
-`RunService.Stepped` connection re-applies that CFrame and zeroes the root's
-linear and angular velocity every physics step.
+The first heist teleport and the collect/bank teleport do not rely on a single
+`PivotTo`. They write `HumanoidRootPart.Position` on every frame for 50 frames
+(`movement.respawnTeleportFrames` and `movement.baseTeleportFrames`), which
+lands the character before server position correction can pull it back. The
+respawn version first calls `SetTeam("Prisoners")`; the bank version does not.
+Every other teleport (vent, farm spots, fallback travel, mini-heist moves)
+still registers its target with `core:enforcePosition(targetCFrame)`. While the
+lock is active, a `RunService.Stepped` connection re-applies that CFrame and
+zeroes the root's linear and angular velocity every physics step.
 
 The lock is timed rather than indefinite, so later movement and teleports are
 never blocked:
@@ -405,17 +418,17 @@ The collect step no longer sleeps a fixed 1.5s at the criminal base.
 service's `Data Ping`). `Core:getBaseWait()` waits one round trip plus a 100ms
 buffer, clamped to 0.1-1.0s, for parking and station timing. The collect step
 uses `Core:getCollectWait()` instead, which waits the live ping plus 300ms so
-a late payout packet cannot be skipped. The collect teleport is a direct CFrame
-move (`core:teleportToBase`) with the position lock held through that wait; it
-does not switch to Prisoners. The server pays out when it registers the player
-at the base. In deferred mode `core:flushCollect` uses this wait only for the
-wallet-overflow trip and the final trip.
+a late payout packet cannot be skipped. The collect teleport is the 50-frame
+position spam at `settings.finalCFrame` (`core:teleportToBase`), followed by
+the position lock through that wait; it does not switch to Prisoners. The
+server pays out when it registers the player at the base. `core:flushCollect`
+uses the same wait, then `core:waitForBagEmpty()` confirms the bag is empty
+before clearing the queue.
 
-Deferred-mode per-heist stats are the bag delta measured during the heist and
-are recorded as soon as the target is reached. Immediate mode still uses the
-increase of the total cash HUD across the collect wait, capped at the heist's
-maximum; a fresh bag already sitting at that maximum is recorded as the full
-payout even if the total HUD has not updated yet.
+Per-heist stats use the increase of the total cash HUD across the collect
+wait, capped at the heist's maximum; a fresh bag already sitting at that
+maximum is recorded as the full payout even if the total HUD has not updated
+yet. Deferred mode still records the bag delta when the loot is queued.
 
 The same live wait is used before each mini-heist fire. The Jewelry vent is
 fully event-driven: `workspace.JewelryStore.JewelryVent.Vent.Break` is watched
@@ -427,21 +440,24 @@ levers refire every 0.5s, and Jewelry volleys every 0.1s.
 
 ## Jewelry box farm
 
-Jewelry uses the three-station route: the character teleports to each counter,
-fires every live `JewelBox` three times, then moves to the next station. The
-server only accepts hits for boxes near the player, so the three stations cover
-the whole store. After the third station the route loops until the bag reaches
-the full target.
+Jewelry uses exactly the three requested station visits, in this order:
+`(-83, 31, 823)`, the same station again, then `(-134, 26, 827)`. The character
+glides between them with a sine in/out tween at 30 studs/s and a shallow arc;
+noclip is enabled only for the glide. At each station it fires every live
+`JewelBox` three times. The per-box deep sweep is disabled
+(`jewelryDeepSweep = false`), so no extra position is visited.
 
 Settings live in `Shared.settings.movement`:
 
 - `jewelryPasses` (3) — volleys fired from each station.
 - `jewelryVolleyInterval` (0.1s) — time between volleys.
 - `jewelryStationWait` (0.2s) — minimum settle time after each station
-  teleport; the live ping wait is used when it is longer.
-- `jewelryDeepSweepAfter` (2) — after this many full station cycles with no bag
-  growth, sweep each live box individually from `boxYOffset` (-6) studs below
-  to catch boxes the stations missed.
+  arrival; the live ping wait is used when it is longer.
+- `jewelryTweenSpeed` (30) — glide speed in studs per second.
+- `jewelryTweenStyle` (`Sine`) / `jewelryTweenDirection` (`InOut`) — easing.
+- `jewelryTweenArcScale` (0.08) / `jewelryTweenArcMax` (6) — gentle vertical
+  arc, capped at 6 studs.
+- `jewelryDeepSweep` (false) — keep the route to the three stations only.
 
 The character's position is locked through each station's settle and volleys,
 so server position correction cannot drag it out of hit range. The vent entry
@@ -451,11 +467,11 @@ only used when the vent trigger/prompt is missing.
 When every box is broken, the farm does not stop: it waits 0.1s per scan and
 resumes the stations as soon as the store restocks. The round is collected
 only at the full `$10000` target; the named `heistTimeLimits.Jewelry` cap
-(13s) stops a slow round and queues the partial bag, while
+(13s) stops a slow round and banks the partial bag immediately, while
 `jewelryMaxFarmSeconds` (180s) is the absolute fallback. The event log reports
 `Jewelry: boxes empty, waiting for restock`,
-`Jewelry: boxes restocked, resuming`, `Jewelry: stations stalled, deep sweep`,
-and `Jewelry farm limit reached (13s, skipped)` when those paths run.
+`Jewelry: boxes restocked, resuming`, and
+`Jewelry farm limit reached (13s, skipped)` when those paths run.
 
 ## Stats
 

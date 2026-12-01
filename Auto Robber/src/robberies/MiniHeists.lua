@@ -380,8 +380,33 @@ local function findCashStation(anchor, pickups, used, tpHeight)
 end
 
 local function isCriminal(player)
-	local color = player and player.TeamColor
+	if not player then
+		return false
+	end
+	local team = player.Team
+	if team and team.Name == "Criminals" then
+		return true
+	end
+	local color = player.TeamColor
 	return color == CRIMINAL_RED or color == CRIMINAL_VIOLET
+end
+
+-- The first mini-heist teleport uses the same SetTeam respawn race as the
+-- main heists. The one-shot state is shared by the cash and prompt sweeps so
+-- only the first teleport of a run respawns; every later move is normal.
+local function tryRespawnTeleport(core, state, targetCFrame, label)
+	if not state or not state.respawnAvailable or not targetCFrame then
+		return false
+	end
+	state.respawnAvailable = false
+
+	-- A respawn destroys the bag. If anything is still in it, keep the normal
+	-- teleport path and let the caller bank at the end of the sweep.
+	if core:hasLootToLose() then
+		return false
+	end
+
+	return core:respawnTeleport(targetCFrame.Position, label, nil)
 end
 
 local function waitForPromptTaken(object, timeout, pollInterval)
@@ -406,10 +431,10 @@ local function waitForPickupTaken(member, timeout, pollInterval)
 	return isTaken(member.model)
 end
 
-local function runCashSweep(core, settings)
+local function runCashSweep(core, settings, state)
 	local pickups = findPickups(core)
 	if #pickups == 0 then
-		return true
+		return true, 0
 	end
 
 	local debug = settings.debug == true
@@ -471,6 +496,7 @@ local function runCashSweep(core, settings)
 		local groupStartedAt = os.clock()
 		local group
 		local targetCFrame
+		local needsPivot = false
 		local distance = (pickup.part.Position - root.Position).Magnitude
 		if settings.cashCluster ~= false and distance <= CASH_STATION_RANGE then
 			targetCFrame = root.CFrame
@@ -486,7 +512,6 @@ local function runCashSweep(core, settings)
 					group[#group + 1] = other
 				end
 			end
-			core:enforcePosition(targetCFrame, preFireDelay + confirmTimeout + 0.5)
 		else
 			local station, stationGroup
 			if settings.cashCluster ~= false then
@@ -499,11 +524,43 @@ local function runCashSweep(core, settings)
 				targetCFrame = CFrame.new(pickup.part.Position + Vector3.new(0, tpHeight, 0))
 				group = { pickup }
 			end
+			needsPivot = true
+		end
+
+		-- First teleport of the run: SetTeam respawn race. The respawned
+		-- character lands directly on the chosen station, so no extra pivot
+		-- is needed; refresh the character references afterwards.
+		local respawned = tryRespawnTeleport(
+			core,
+			state,
+			targetCFrame,
+			"Mini heist respawn..."
+		)
+		if respawned then
+			character = core.shared.getCharacter()
+			root = character and character:FindFirstChild("HumanoidRootPart")
+			if not character or not root then
+				break
+			end
+			targetCFrame = CFrame.new(targetCFrame.Position)
+			needsPivot = false
+		elseif state and not state.respawnAvailable then
+			-- The attempt may have failed after a respawn; use the live body.
+			character = core.shared.getCharacter()
+			root = character and character:FindFirstChild("HumanoidRootPart")
+			if not character or not root then
+				break
+			end
+		end
+
+		if needsPivot then
 			character:PivotTo(targetCFrame)
-			core:enforcePosition(
-				targetCFrame,
-				preFireDelay + confirmTimeout + 0.5
-			)
+		end
+		core:enforcePosition(
+			targetCFrame,
+			preFireDelay + confirmTimeout + 0.5
+		)
+		if needsPivot or respawned then
 			task.wait(preFireDelay)
 		end
 
@@ -678,9 +735,9 @@ local function runCashSweep(core, settings)
 	end
 
 	if aborted then
-		return false
+		return false, collected
 	end
-	return not core:isDead()
+	return not core:isDead(), collected
 end
 
 -- Custom-prompt sweep. Every object follows the same sequence as the legit
@@ -688,30 +745,31 @@ end
 -- then fire the object's Event. The server guard clears the pending hold on
 -- every Event, so a retry starts with a fresh PromptHold. One hold pays
 -- exactly one object, so each object gets its own teleport and hold.
-local function runPromptSweep(core, settings)
+local function runPromptSweep(core, settings, state)
 	if promptSweepDone then
-		return true
+		return true, 0
 	end
 	if settings.promptEnabled == false then
-		return true
+		return true, 0
 	end
 	if core:hasOtherPlayers() then
-		return true
+		return true, 0
 	end
 
 	local player = core.shared.getPlayer()
-	if not isCriminal(player) then
-		return true
+	if not isCriminal(player)
+		and not (state and state.respawnAvailable) then
+		return true, 0
 	end
 
 	local promptHold = core.services.replicatedStorage:FindFirstChild("PromptHold")
 	if not promptHold or not promptHold:IsA("RemoteEvent") then
-		return true
+		return true, 0
 	end
 
 	local objects = findPromptObjects(core)
 	if #objects == 0 then
-		return true
+		return true, 0
 	end
 
 	local stats = core.stats
@@ -782,7 +840,39 @@ local function runPromptSweep(core, settings)
 		local objectReward = object.reward
 		local objectPosition = object.part.Position
 		local targetCFrame = CFrame.new(objectPosition + Vector3.new(0, tpHeight, 0))
-		character:PivotTo(targetCFrame)
+
+		-- First teleport of the run: SetTeam respawn race. It also promotes
+		-- the character back to Criminals, which the prompt guard requires.
+		local respawned = tryRespawnTeleport(
+			core,
+			state,
+			targetCFrame,
+			"Mini heist respawn..."
+		)
+		if respawned then
+			character = core.shared.getCharacter()
+			root = character and character:FindFirstChild("HumanoidRootPart")
+			player = core.shared.getPlayer()
+			if not character or not root then
+				break
+			end
+			targetCFrame = CFrame.new(targetCFrame.Position)
+		elseif state and not state.respawnAvailable then
+			-- The attempt may have failed after a respawn; use the live body.
+			character = core.shared.getCharacter()
+			root = character and character:FindFirstChild("HumanoidRootPart")
+			player = core.shared.getPlayer()
+			if not character or not root then
+				break
+			end
+			if not isCriminal(player) then
+				break
+			end
+		end
+
+		if not respawned then
+			character:PivotTo(targetCFrame)
+		end
 		core:enforcePosition(
 			targetCFrame,
 			preFireDelay + holdTime + confirmTimeout + 0.5
@@ -906,7 +996,7 @@ local function runPromptSweep(core, settings)
 	end
 
 	if aborted then
-		return false
+		return false, collected
 	end
 
 	-- A clean pass is not repeated: the cycle rejoins after Bank. A pass that
@@ -915,7 +1005,7 @@ local function runPromptSweep(core, settings)
 	if not core.stopped and completed and not core:hasOtherPlayers() then
 		promptSweepDone = true
 	end
-	return not core:isDead()
+	return not core:isDead(), collected
 end
 
 function MiniHeists.run(core)
@@ -938,8 +1028,9 @@ function MiniHeists.run(core)
 	if settings.promptEnabled ~= false and not promptSweepDone then
 		promptObjects = findPromptObjects(core)
 	end
+	local canRespawn = core.settings.movement.respawnTeleport ~= false
 	local promptReady = #promptObjects > 0
-		and isCriminal(core.shared.getPlayer())
+		and (isCriminal(core.shared.getPlayer()) or canRespawn)
 
 	if #pickups == 0 and not promptReady then
 		return true
@@ -955,14 +1046,37 @@ function MiniHeists.run(core)
 		return false
 	end
 
+	-- One shared one-shot flag: only the first teleport of this run uses the
+	-- SetTeam respawn race, whether that teleport is for cash or a prompt.
+	local sweepState = {
+		respawnAvailable = core.settings.movement.respawnTeleport ~= false,
+	}
+	local collected = 0
+
 	if #pickups > 0 then
-		if not runCashSweep(core, settings) then
+		local ok, cashCollected = runCashSweep(core, settings, sweepState)
+		collected += cashCollected or 0
+		if not ok then
 			return false
 		end
 	end
 
-	if not runPromptSweep(core, settings) then
+	local promptOk, promptCollected = runPromptSweep(core, settings, sweepState)
+	collected += promptCollected or 0
+	if not promptOk then
 		return false
+	end
+
+	-- The next heist respawns the character, which clears the bag. Let the
+	-- last pickup payout replicate, then bank it before the cycle continues.
+	if collected > 0 then
+		task.wait(settings.bankSettle or 1)
+	end
+	if not core.stopped and not core:isDead() and not core:hasOtherPlayers()
+		and core:hasLootToLose() then
+		if not core:flushCollect("Banking mini heist loot...") then
+			return false
+		end
 	end
 
 	return not core:isDead()

@@ -46,7 +46,9 @@ Shared.settings = {
 	-- without a mid-cycle trip. Set to false to restore Bank.
 	skipBank = true,
 
-	finalCFrame = CFrame.new(2137, 26, 363),
+	-- The criminal base also serves as the collect position. Every heist banks
+	-- here before the next SetTeam respawn can destroy the bag.
+	finalCFrame = CFrame.new(2023, 26, 424),
 
 	movement = {
 		boxTweenSpeed = 75,
@@ -58,15 +60,36 @@ Shared.settings = {
 		-- character off the destination.
 		teleportLockTime = 0.6,
 
-		-- Jewelry teleports between the three box clusters and fires every
-		-- live box from each one. The server only accepts hits for boxes near
-		-- the player, so the stations cover the whole store.
+		-- First heist teleport: SetTeam("Prisoners") forces a respawn, then
+		-- the destination is written on every frame while the server rebuilds
+		-- the character. The respawn race only runs when the bag is empty;
+		-- otherwise Core banks first or falls back to normal travel.
+		respawnTeleport = true,
+		respawnTeleportFrames = 50,
+		respawnPromoteTimeout = 8,
+
+		-- A late pickup payout can appear in the bag just before SetTeam. Wait
+		-- this long and re-check so the respawn never races a pending deposit.
+		respawnSettle = 0.2,
+
+		-- Banking uses the same frame-spam method without SetTeam, so the
+		-- payout position is accepted without another respawn.
+		baseTeleportFrames = 50,
+
+		-- Jewelry glides between its three stations instead of teleporting.
+		-- The tween uses a sine in/out ease with a shallow arc at 30 studs/s.
 		jewelryPasses = 3,
 		jewelryVolleyInterval = 0.1,
 		jewelryStationWait = 0.2,
+		jewelryTweenSpeed = 30,
+		jewelryTweenStyle = "Sine",
+		jewelryTweenDirection = "InOut",
+		jewelryTweenArcScale = 0.08,
+		jewelryTweenArcMax = 6,
 
-		-- After this many full station cycles with no bag growth, sweep each
-		-- box individually from below to catch anything the stations missed.
+		-- The request is the three predefined stations only. Keep the
+		-- per-box deep sweep disabled so no extra position is visited.
+		jewelryDeepSweep = false,
 		jewelryDeepSweepAfter = 2,
 	},
 
@@ -86,6 +109,11 @@ Shared.settings = {
 		-- studs. When cashCluster is true, the sweep picks one station per
 		-- nearby group and fires every pickup in range together.
 		cashCluster = true,
+
+		-- A sweep that collected loot waits this long for the bag HUD to
+		-- catch up before banking. The next heist respawns the character, so
+		-- a late pickup payout must be in the bag and banked first.
+		bankSettle = 1,
 
 		-- A station placed in the middle of a house can cover every pickup
 		-- within 28 studs but still only claim one. After a group only partly
@@ -134,11 +162,11 @@ Shared.settings = {
 		debug = false,
 	},
 
-	-- Heist loot stays in the bag until it is banked at the criminal base.
-	-- Mad City's wallet holds $35,000, so a cycle only makes a base trip when
-	-- the next heist's maximum payout would not fit, plus one final trip.
+	-- Every heist banks its bag at finalCFrame before the next heist starts.
+	-- That keeps the bag empty for the next SetTeam respawn race and avoids
+	-- losing queued loot when the character is rebuilt.
 	heists = {
-		deferCollect = true,
+		deferCollect = false,
 		walletCapacity = 35000,
 		walletSafety = 1000,
 	},
@@ -190,6 +218,10 @@ Shared.settings = {
 		-- The collect wait is live ping plus this buffer. It is longer than
 		-- the base wait so the payout always lands before the next heist.
 		collectWaitBuffer = 0.3,
+
+		-- After a bank, wait for the bag HUD to clear before allowing the
+		-- next respawn. A stale bag must never be mistaken for an empty one.
+		bagEmptyTimeout = 1.2,
 	},
 
 	idle = {

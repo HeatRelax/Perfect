@@ -316,6 +316,33 @@ function Core:getBagValue()
 	return self.shared.parseCash(label.Text)
 end
 
+-- True when a respawn would destroy money. The queued total is checked first
+-- because it is authoritative after a re-execution; the live bag catches loot
+-- that was picked up outside the deferred queue (mini heists, partial rounds).
+function Core:hasLootToLose()
+	self:syncPendingFromBag()
+	if self:getPendingTotal() > 0 then
+		return true
+	end
+	local bagValue = self:getBagValue()
+	return bagValue ~= nil and bagValue > 0
+end
+
+-- The bag HUD can lag the server by a frame or two after a payout. Wait for
+-- it to clear before the next SetTeam respawn is allowed to run.
+function Core:waitForBagEmpty(timeout)
+	local deadline = os.clock() + (timeout or self.settings.timing.bagEmptyTimeout or 1.2)
+	while os.clock() < deadline do
+		local bagValue = self:getBagValue()
+		if bagValue == nil or bagValue <= 0 then
+			return true
+		end
+		task.wait(0.05)
+	end
+	local bagValue = self:getBagValue()
+	return bagValue == nil or bagValue <= 0
+end
+
 function Core:getPendingTotal()
 	return math.max(0, tonumber(self.state.pendingLoot) or 0)
 end
@@ -621,6 +648,40 @@ function Core:isDead()
 	return humanoid.Health <= 0 or humanoid:GetState() == Enum.HumanoidStateType.Dead
 end
 
+-- The server promotes a respawned Prisoners character back to Criminals once
+-- it accepts the heist position. Both the team name and the two accepted team
+-- colors are checked so a replication delay cannot hide the promotion.
+function Core:isCriminal(player)
+	player = player or self.shared.getPlayer()
+	if not player then
+		return false
+	end
+
+	local team = player.Team
+	if team and team.Name == "Criminals" then
+		return true
+	end
+
+	local color = player.TeamColor
+	return color == BrickColor.new("Bright red")
+		or color == BrickColor.new("Bright violet")
+end
+
+function Core:waitForCriminal(timeout)
+	local deadline = os.clock()
+		+ (timeout or self.settings.movement.respawnPromoteTimeout or 8)
+	while os.clock() < deadline do
+		if self:isCriminal() then
+			return true
+		end
+		if self.stopped or self.state.aborted then
+			return false
+		end
+		task.wait(0.05)
+	end
+	return self:isCriminal()
+end
+
 -- Criminals can no longer be selected directly. Switching to Prisoners is
 -- accepted and forces a fresh respawn; the immediate heist teleport that
 -- follows promotes the character to Criminals again.
@@ -639,6 +700,105 @@ function Core:setTeamToPrisoners()
 		warn("Failed to invoke SetTeam Prisoners:", tostring(err))
 		return false
 	end
+	return true
+end
+
+-- The first teleport of every heist uses the team-respawn race. SetTeam
+-- rebuilds the character, and writing the destination on every frame lands
+-- the new character before server correction can pull it back. The bag must
+-- be empty because the respawn destroys any unbanked loot.
+function Core:respawnTeleport(destination, label, isLocked)
+	if self.stopped or self.state.aborted then
+		return false
+	end
+	if not self:guard(isLocked) then
+		return false
+	end
+	if self:hasLootToLose() then
+		return false
+	end
+
+	-- Catch a payout that replicated between the caller's check and now.
+	task.wait(self.settings.movement.respawnSettle or 0.2)
+	if self:hasLootToLose() then
+		return false
+	end
+
+	local position = destination
+	if typeof(destination) == "CFrame" then
+		position = destination.Position
+	end
+	if typeof(position) ~= "Vector3" then
+		return false
+	end
+
+	if label then
+		self:setStep(label)
+	end
+	self:cancelTween()
+	self:releasePosition()
+
+	local player = self.shared.getPlayer()
+	local frames = math.max(
+		1,
+		math.floor(self.settings.movement.respawnTeleportFrames or 50)
+	)
+
+	self.state.switchingTeam = true
+	if not self:setTeamToPrisoners() then
+		self.state.switchingTeam = false
+		return false
+	end
+
+	-- Refresh the character every frame: the old character can still be
+	-- present for a frame after InvokeServer returns, and the new one must
+	-- receive the destination as soon as it appears.
+	for _ = 1, frames do
+		if self.stopped or self.state.aborted then
+			break
+		end
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if root then
+			root.Position = position
+		end
+		task.wait()
+	end
+
+	-- If the respawn completed after the loop, repeat a short frame-spam
+	-- correction instead of leaving the character at the spawn point.
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root and (root.Position - position).Magnitude > 8 then
+		for _ = 1, 10 do
+			character = player.Character
+			root = character and character:FindFirstChild("HumanoidRootPart")
+			if root then
+				root.Position = position
+			end
+			task.wait()
+		end
+	end
+
+	self.state.switchingTeam = false
+	character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	root = character and character:FindFirstChild("HumanoidRootPart")
+	if not character or not character.Parent or not humanoid
+		or humanoid.Health <= 0 or not root then
+		return false
+	end
+
+	if (root.Position - position).Magnitude > 8 then
+		root.Position = position
+		task.wait(0.1)
+	end
+
+	self:bindDeath()
+	if label then
+		self:setStep(label)
+	end
+	self:waitForCriminal()
 	return true
 end
 
@@ -1472,9 +1632,9 @@ function Core:parkAtBase()
 	self:enforcePosition(base, self.settings.movement.teleportLockTime)
 end
 
--- Direct CFrame teleport to the criminal base. This deliberately avoids the
--- Prisoners team switch and respawn used by travel: the character is moved in
--- place and the base CFrame is locked through the collect wait.
+-- Direct frame-spam teleport to the collect position. This deliberately
+-- avoids the Prisoners team switch and respawn used by travel: the character
+-- is moved in place, then the base CFrame is locked through the collect wait.
 function Core:teleportToBase(label)
 	if label then
 		self:setStep(label)
@@ -1483,15 +1643,40 @@ function Core:teleportToBase(label)
 		return false
 	end
 
+	local base = self.settings.finalCFrame
+	local position = base.Position
+	local frames = math.max(
+		1,
+		math.floor(self.settings.movement.baseTeleportFrames or 50)
+	)
+
+	self:cancelTween()
+	self:releasePosition()
+
+	for _ = 1, frames do
+		if self.stopped or self.state.aborted then
+			return false
+		end
+		local character = self.shared.getCharacter()
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if root then
+			root.Position = position
+		end
+		task.wait()
+	end
+
 	local character = self.shared.getCharacter()
-	if not character then
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not character or not root then
 		warn("Character not found for base teleport")
 		return false
 	end
+	if (root.Position - position).Magnitude > 8 then
+		root.Position = position
+		task.wait(0.1)
+	end
 
-	local base = self.settings.finalCFrame
 	local hold = math.max(self:getCollectWait() + 0.25, 1)
-	character:PivotTo(base)
 	self:enforcePosition(base, hold)
 	return true
 end
@@ -1665,11 +1850,16 @@ function Core:setNoclip(enabled)
 	end
 end
 
-function Core:tweenTo(destination, speed, isLocked)
+-- Smooth tween used by Jewelry. options may include:
+--   style/direction: easing names ("Sine", "InOut")
+--   arcScale/arcMax: gentle vertical arc, as a fraction of the distance
+--   noclip: disable collision for the glide and restore it afterwards
+function Core:tweenTo(destination, speed, isLocked, options)
 	if not self:guard(isLocked) then
 		return false
 	end
 
+	options = options or {}
 	speed = math.max(speed or self.settings.movement.boxTweenSpeed, 1)
 	local root = self.shared.getRoot()
 	if not root then
@@ -1685,15 +1875,45 @@ function Core:tweenTo(destination, speed, isLocked)
 	local duration = distance / speed
 	local direction = (destination - startPosition).Unit
 	local flatDirection = Vector3.new(direction.X, 0, direction.Z)
-	local goal = flatDirection.Magnitude > 0.001
-		and CFrame.lookAt(destination, destination + flatDirection)
-		or CFrame.new(destination)
+	local lookDirection = flatDirection.Magnitude > 0.001 and flatDirection or nil
 
-	local proxy = Instance.new("CFrameValue")
-	proxy.Value = root.CFrame
+	local function cframeAt(position)
+		if lookDirection then
+			return CFrame.lookAt(position, position + lookDirection)
+		end
+		return CFrame.new(position)
+	end
+
+	local arcScale = tonumber(options.arcScale) or 0
+	local arcHeight = 0
+	if arcScale > 0 then
+		arcHeight = distance * arcScale
+		local arcMax = tonumber(options.arcMax)
+		if arcMax and arcMax > 0 and arcHeight > arcMax then
+			arcHeight = arcMax
+		end
+	end
+
+	local style = options.style or "Linear"
+	if type(style) == "string" then
+		style = Enum.EasingStyle[style] or Enum.EasingStyle.Linear
+	end
+	local easingDirection = options.direction or "Out"
+	if type(easingDirection) == "string" then
+		easingDirection = Enum.EasingDirection[easingDirection]
+			or Enum.EasingDirection.Out
+	end
+
+	local useNoclip = options.noclip == true
+	if useNoclip then
+		self:setNoclip(true)
+	end
+
+	local proxy = Instance.new("NumberValue")
+	proxy.Value = 0
 
 	local paused = false
-	local connection = proxy.Changed:Connect(function(cframe)
+	local connection = proxy.Changed:Connect(function(progress)
 		if self.state.aborted then
 			return
 		end
@@ -1710,33 +1930,45 @@ function Core:tweenTo(destination, speed, isLocked)
 
 		paused = false
 		local character = self.shared.getCharacter()
-		if character then
-			character:PivotTo(cframe)
+		local currentRoot = character and character:FindFirstChild("HumanoidRootPart")
+		if not character or not currentRoot then
+			return
 		end
+
+		local position = startPosition:Lerp(destination, progress)
+		if arcHeight > 0 then
+			position += Vector3.new(0, arcHeight * math.sin(math.pi * progress), 0)
+		end
+		character:PivotTo(cframeAt(position))
 	end)
 
 	local tween = self.services.tweenService:Create(
 		proxy,
-		TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
-		{ Value = goal }
+		TweenInfo.new(duration, style, easingDirection),
+		{ Value = 1 }
 	)
+
+	local function cleanup()
+		connection:Disconnect()
+		proxy:Destroy()
+		if useNoclip then
+			self:setNoclip(false)
+		end
+		self.activeTween = nil
+	end
 
 	tween:Play()
 	self.activeTween = tween
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
 		if self.state.aborted then
 			tween:Cancel()
-			connection:Disconnect()
-			proxy:Destroy()
-			self.activeTween = nil
+			cleanup()
 			return false
 		end
 
 		if (isLocked and isLocked()) or self:isDead() then
 			tween:Cancel()
-			connection:Disconnect()
-			proxy:Destroy()
-			self.activeTween = nil
+			cleanup()
 			self:rejoin()
 			return false
 		end
@@ -1745,9 +1977,7 @@ function Core:tweenTo(destination, speed, isLocked)
 			tween:Pause()
 			if not self:waitForSolo(isLocked, self.stepText) then
 				tween:Cancel()
-				connection:Disconnect()
-				proxy:Destroy()
-				self.activeTween = nil
+				cleanup()
 				return false
 			end
 			tween:Play()
@@ -1756,9 +1986,13 @@ function Core:tweenTo(destination, speed, isLocked)
 		self.services.runService.Heartbeat:Wait()
 	end
 
-	self.activeTween = nil
-	connection:Disconnect()
-	proxy:Destroy()
+	local character = self.shared.getCharacter()
+	local currentRoot = character and character:FindFirstChild("HumanoidRootPart")
+	if character and currentRoot and not paused and not self:isDead() then
+		character:PivotTo(cframeAt(destination))
+	end
+
+	cleanup()
 	if self.state.aborted then
 		return false
 	end
@@ -2554,6 +2788,33 @@ function Core:travel(destination, isLocked, label)
 		return false
 	end
 
+	-- First heist teleport: use the SetTeam("Prisoners") respawn race. The
+	-- respawn destroys the bag, so bank any leftover loot first. If banking
+	-- or the respawn fails, fall back to the normal travel path.
+	if self.settings.movement.respawnTeleport ~= false then
+		local safe = not self:hasLootToLose()
+		if not safe then
+			if self.stats then
+				self.stats:recordEvent("Banking loot before respawn teleport")
+			end
+			safe = self:flushCollect("Banking loot before respawn...")
+			if not safe and not self.state.aborted and not self.state.rejoining
+				and not self:isDead() then
+				safe = self:flushCollect("Retrying bank before respawn...")
+			end
+			safe = safe and not self:hasLootToLose()
+		end
+
+		if safe and self:respawnTeleport(destination, label, isLocked) then
+			self.state.midHeist = true
+			return true
+		end
+
+		if not self:guard(isLocked) then
+			return false
+		end
+	end
+
 	self:switchTeam(label)
 	if not self:guard(isLocked) then
 		return false
@@ -2666,6 +2927,26 @@ function Core:flushCollect(label)
 
 	if self:isDead() then
 		self:rejoin()
+		return false
+	end
+
+	-- The payout packet and the bag HUD can arrive a frame or two after the
+	-- collect wait. Do not clear the queue until the live bag is empty, or the
+	-- next respawn teleport could destroy money the server has not banked yet.
+	if not self:waitForBagEmpty() and not self.state.aborted and not self:isDead() then
+		if self:teleportToBase("Retrying collect...") then
+			task.wait(self:getCollectWait())
+		end
+	end
+	if not self:waitForBagEmpty(0.5) then
+		local bagValue = self:getBagValue() or 0
+		self.state.pendingLoot = math.max(self:getPendingTotal(), bagValue)
+		self.state.pendingKnown = true
+		if self.stats then
+			self.stats:recordEvent("Collect incomplete ($"
+				.. self.shared.formatNumber(self.state.pendingLoot)
+				.. " still in bag)")
+		end
 		return false
 	end
 
@@ -2785,6 +3066,23 @@ function Core:collect(label)
 		return false
 	end
 
+	-- Same bag guard as flushCollect: never hand control to the next heist
+	-- until the bank has actually cleared the live bag.
+	if not self:waitForBagEmpty() and not self.state.aborted and not self:isDead() then
+		if self:teleportToBase("Retrying collect...") then
+			task.wait(self:getCollectWait())
+		end
+	end
+	if not self:waitForBagEmpty(0.5) then
+		local remaining = self:getBagValue() or 0
+		self.state.pendingLoot = math.max(self:getPendingTotal(), remaining)
+		self.state.pendingKnown = true
+		if self.stats then
+			self.stats:recordRobberyFailure(robberyName, "collect incomplete")
+		end
+		return false
+	end
+
 	local earned = earnedBefore
 	if self.stats then
 		self.stats:updateCash()
@@ -2807,6 +3105,8 @@ function Core:collect(label)
 			or 0
 		self.stats:recordRobbery(robberyName, earned, duration)
 	end
+
+	self:clearPendingLoot()
 
 	if robberyName then
 		self:markRobberyDone(robberyName)
