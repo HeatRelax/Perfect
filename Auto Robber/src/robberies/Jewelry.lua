@@ -1,6 +1,6 @@
 local Jewelry = {
 	name = "Jewelry",
-	destination = Vector3.new(-77, 120, 813),
+	destination = Vector3.new(-77, 87, 813),
 	targetCash = "$10000",
 	baseTarget = "$5000",
 	lockName = "Jewel",

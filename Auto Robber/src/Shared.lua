@@ -72,6 +72,11 @@ Shared.settings = {
 		-- this long and re-check so the respawn never races a pending deposit.
 		respawnSettle = 0.2,
 
+		-- Main-heist travel holds the landing this long after the promotion.
+		-- A far respawn can be corrected a few frames later; the hold lets the
+		-- position writes win before the heist starts.
+		respawnLandingHold = 0.8,
+
 		-- Banking uses the same frame-spam method without SetTeam, so the
 		-- payout position is accepted without another respawn.
 		baseTeleportFrames = 50,

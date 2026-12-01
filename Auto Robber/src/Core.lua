@@ -718,6 +718,7 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 	end
 
 	local ignoreBag = type(options) == "table" and options.ignoreBag == true
+	local landingHold = type(options) == "table" and tonumber(options.landingHold) or 0
 
 	-- Queued main-heist loot is never sacrificed, even for a mini heist.
 	if self:getPendingTotal() > 0 then
@@ -827,12 +828,31 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 			end
 			task.wait()
 		end
-		task.wait(self.settings.movement.respawnSettle or 0.2)
-		character = player.Character
-		root = character and character:FindFirstChild("HumanoidRootPart")
-		if not root or (root.Position - position).Magnitude > 8 then
-			return false
+	end
+
+	-- Main-heist travel holds the landing briefly: the server can correct a
+	-- far respawn a few frames after the promotion, and the hold gives the
+	-- client's position writes time to win that race.
+	if landingHold > 0 then
+		local holdDeadline = os.clock() + landingHold
+		while os.clock() < holdDeadline do
+			if self.stopped or self.state.aborted then
+				break
+			end
+			character = player.Character
+			root = character and character:FindFirstChild("HumanoidRootPart")
+			if root then
+				root.Position = position
+			end
+			task.wait()
 		end
+	end
+
+	task.wait(self.settings.movement.respawnSettle or 0.2)
+	character = player.Character
+	root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or (root.Position - position).Magnitude > 8 then
+		return false
 	end
 	return true
 end
@@ -2840,7 +2860,9 @@ function Core:travel(destination, isLocked, label)
 			safe = safe and not self:hasLootToLose()
 		end
 
-		if safe and self:respawnTeleport(destination, label, isLocked) then
+		if safe and self:respawnTeleport(destination, label, isLocked, {
+			landingHold = self.settings.movement.respawnLandingHold or 0.8,
+		}) then
 			self.state.midHeist = true
 			return true
 		end

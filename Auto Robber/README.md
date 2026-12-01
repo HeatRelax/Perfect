@@ -85,15 +85,15 @@ Criminals can no longer be selected directly. Every heist's first teleport
 calls `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")`,
 which forces a fresh respawn, and then writes the destination to
 `HumanoidRootPart.Position` for 50 frames. The server promotes the respawned
-character back to Criminals within about two seconds. The method re-checks the
-landing position after the promotion and re-spams the destination once if the
-server pulled the character back; if the correction still wins, it reports
-failure so the caller can fall back to normal travel. For main heists the
-respawn race only runs when the bag is empty; `core:travel` banks any leftover
-loot first and falls back to the normal teleport if banking or the respawn
-fails. Mini heists do not turn their pickups in, so they use the respawn race
-on every teleport and pass `ignoreBag = true`; queued main-heist loot still
-blocks the respawn.
+character back to Criminals within about two seconds. Main-heist travel then
+holds the landing for `movement.respawnLandingHold` (0.8s) and re-checks the
+position, re-spamming once if the server pulled the character back; if the
+correction still wins, it reports failure so the caller can fall back to
+normal travel. For main heists the respawn race only runs when the bag is
+empty; `core:travel` banks any leftover loot first and falls back to the
+normal teleport if banking or the respawn fails. Mini heists do not turn their
+pickups in, so they use the respawn race on every teleport and pass
+`ignoreBag = true`; queued main-heist loot still blocks the respawn.
 
 The collect/bank teleport is the same 50-frame position spam at
 `settings.finalCFrame` (2023, 26, 424), but without `SetTeam`, so banking never
