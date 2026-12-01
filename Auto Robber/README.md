@@ -102,8 +102,10 @@ The Ship payout is fixed at `$4000`; it is not affected by the 2x bonus.
 
 By default `Shared.settings.skipCasino = true` leaves Casino out of the cycle.
 It pays `$8,000` but takes about 42s on the live server (`~$190/s`), below the
-rest of the cycle, so that time is better spent starting a fresh server. Set
-`skipCasino = false` to restore the five-heist order.
+rest of the cycle, so that time is better spent starting a fresh server.
+`Shared.settings.skipBank = true` also leaves Bank out: it pays `$6,000` but
+averages about 38s (`~$158/s`), the lowest rate of the remaining heists. Set
+either flag to `false` to restore that heist.
 
 A robbery only counts loot that belongs to its own round. In the default
 deferred mode the bag already holds every earlier heist's loot, so the exact
@@ -114,7 +116,7 @@ target) and the bag has grown since the baseline. If the HUD drops to near
 zero, a fresh round started and its value is this round's loot; a drop to
 another large amount is just a different heist's stale bag, so the baseline
 moves instead. This is what stops a queued `$12,000` Club bag from instantly
-completing Casino or Bank as `+$8,000 (0s)`.
+completing Casino as `+$8,000 (0s)` or Bank as `+$6,000 (0s)`.
 
 Immediate mode (`Shared.settings.heists.deferCollect = false`) keeps the old
 behavior: after arriving, the script waits `bagSettleTime` (1.5s) for the bag
@@ -159,7 +161,7 @@ Skips are recorded in the event log, for example
 ## Cycle
 
 1. Sweep the mini heists once, before Jewelry.
-2. Run `robberyOrder` (Jewelry, Club, Ship, Bank; Casino is skipped by
+2. Run `robberyOrder` (Jewelry, Club, Ship; Casino and Bank are skipped by
    default), skipping heists that are already done or not available.
 3. Sweep the mini heists once more after the last heist.
 4. Bank every queued heist payout in one final base trip.
@@ -177,10 +179,11 @@ Mad City's wallet holds `$35,000`. Before each heist,
 heist's maximum payout would overflow the usable wallet
 (`walletCapacity - walletSafety`, default `$35,000 - $1,000`). If it would, the
 script makes one mid-cycle base trip with `core:flushCollect()`. With Casino
-skipped, the queued total (Jewelry `$10,000` + Club `$12,000` + Ship `$4,000` +
-Bank `$6,000` = `$32,000`) fits under the `$34,000` usable limit, so no
-mid-cycle trip is needed. If `skipCasino = false`, the five-heist total is
-`$40,000` and the check flushes once before Bank. Either way, the last heist's
+and Bank skipped, the queued total (Jewelry `$10,000` + Club `$12,000` + Ship
+`$4,000` = `$26,000`) fits well under the `$34,000` usable limit, so no
+mid-cycle trip is needed. Enabling Bank adds `$6,000` (`$32,000` total), still
+under the limit. Enabling Casino as well brings the five-heist total to
+`$40,000`, so the check flushes once before Bank. Either way, the last heist's
 loot is banked by the final collect after the closing mini-heist sweep.
 
 `core:flushCollect(label)` is the only deferred-mode collect teleport. It
@@ -218,12 +221,13 @@ marked payout spot. After the teleport, `core:waitForCash` calls
 `RunService.Stepped` frame for the whole farm, so gravity, physics, or server
 position correction cannot drag the character off the spot.
 
-Casino is skipped by default (`skipCasino = true`). When it is enabled, it is
-the only one that needs an action: the four levers must be pushed to open the
-vault. The script fires them every `timing.leverRefire` (0.5s) until the bag
-starts growing, then stops and lets the game fill the bag. Bank, Club, and
-Ship do no actions at all: the character stays put until the bag reaches its
-determined amount, then the loot is queued for the cycle's base trip.
+Casino and Bank are skipped by default (`skipCasino = true`,
+`skipBank = true`). When Casino is enabled, it is the only one that needs an
+action: the four levers must be pushed to open the vault. The script fires
+them every `timing.leverRefire` (0.5s) until the bag starts growing, then
+stops and lets the game fill the bag. Bank, Club, and Ship do no actions at
+all: the character stays put until the bag reaches its determined amount, then
+the loot is queued for the cycle's base trip.
 
 ## Ship
 
@@ -250,8 +254,8 @@ cycle continues instead of waiting out the 10s no-loot timeout. The 0.75-stud
 threshold is intentionally looser than the 0.1-stud dock check so normal boat
 jitter cannot trigger a false departure.
 
-The ship is checked at its own turn in the order and again before Bank (and
-before Casino when it is enabled). It never jumps ahead of Jewelry or Club.
+The ship is checked at its own turn in the order and again before Bank and
+Casino when those are enabled. It never jumps ahead of Jewelry or Club.
 
 ## Another player joins
 
@@ -581,9 +585,9 @@ If the repo or folder moves, update `baseUrl` at the top of `Main.lua`.
 - `src/Stats.lua` — runtime stats and local persistence
 - `src/Performance.lua` — automatic performance boost (3D rendering stays on)
 - `src/robberies/MiniHeists.lua` — fast sweep of the map cash pickups at the start and end of a cycle
-- Robbery order lives in `Shared.settings.robberyOrder`; Casino is skipped by
-  default (`skipCasino`), and Ship sits between Club and Bank and is also
-  checked before Bank (and before Casino when it is enabled)
+- Robbery order lives in `Shared.settings.robberyOrder`; Casino and Bank are
+  skipped by default (`skipCasino`, `skipBank`), and Ship sits between Club
+  and Bank and is also checked before Bank/Casino when they are enabled
 
 ### Adding a robbery
 

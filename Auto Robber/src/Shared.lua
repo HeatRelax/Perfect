@@ -31,7 +31,7 @@ Shared.services = {
 }
 
 Shared.settings = {
-	-- Ship is checked before Casino and Bank when docked.
+	-- Ship is checked before Casino and Bank when they are enabled and docked.
 	robberyOrder = { "Jewelry", "Club", "Ship", "Casino", "Bank" },
 
 	-- Casino pays $8,000 but takes about 42s on the live server (~$190/s),
@@ -39,6 +39,12 @@ Shared.settings = {
 	-- a fresh server and keeps the queued loot under the wallet cap, so no
 	-- mid-cycle base trip is needed. Set to false to run the five-heist order.
 	skipCasino = true,
+
+	-- Bank pays $6,000 but averages about 38s on the live server (~$158/s),
+	-- also below the cycle average. Skipping it leaves Jewelry, Club, and Ship
+	-- (at most $26,000 queued), so the final collect still fits the wallet
+	-- without a mid-cycle trip. Set to false to restore Bank.
+	skipBank = true,
 
 	finalCFrame = CFrame.new(2137, 26, 363),
 

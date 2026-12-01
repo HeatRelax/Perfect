@@ -113,10 +113,13 @@ local Core = loadModule("src/Core", "new")
 
 local robberies = {}
 for _, robberyName in ipairs(Shared.settings.robberyOrder) do
-	-- Casino is the slowest heist per dollar on the live server ($8,000 in
-	-- about 42s). Skipping it frees that time for a fresh cycle and keeps the
-	-- queued total under the wallet cap, so no mid-cycle base trip is needed.
-	if not (Shared.settings.skipCasino and robberyName == "Casino") then
+	-- Casino ($8,000 in about 42s) and Bank ($6,000 in about 38s) are the
+	-- slowest heists per dollar on the live server. Skipping them frees that
+	-- time for a fresh cycle and keeps the queued total under the wallet cap,
+	-- so no mid-cycle base trip is needed.
+	local skip = (Shared.settings.skipCasino and robberyName == "Casino")
+		or (Shared.settings.skipBank and robberyName == "Bank")
+	if not skip then
 		table.insert(robberies, loadModule("src/robberies/" .. robberyName, "run"))
 	end
 end
