@@ -111,6 +111,15 @@ Shared.settings = {
 		-- 0 to sweep every entry in PROMPT_OBJECTS.
 		minPromptReward = 1000,
 
+		-- This Season 2 slot machine rejected every hold in three live
+		-- cycles (two attempts each) while the neighboring slots paid, so it
+		-- is skipped by position. Remove the entry if the map changes. The
+		-- radius absorbs small part movement.
+		skipPromptPositions = {
+			Vector3.new(1723, 27, 743),
+		},
+		skipPromptRadius = 6,
+
 		-- Print one console line per cash station and prompt object with its
 		-- duration, position, and result. Use this to check whether a slow
 		-- house object is worth its hold; it is off for normal runs.

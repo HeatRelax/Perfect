@@ -332,6 +332,11 @@ heists. Lower `minPromptReward` to `500` to restore the TVs and registers. The
 real payout is read from each model's `CashReward` when it has one, so the
 threshold and priority order follow the live values.
 
+One Season 2 slot machine at `(1723, 27, 743)` rejected every hold across
+three live cycles (two attempts each) while the neighboring slots paid, so
+`miniHeists.skipPromptPositions` skips it by position within
+`skipPromptRadius` (6 studs). Remove that entry if the map changes.
+
 These objects do not use a `ProximityPrompt`. Each has a part (`ATM`,
 `SlotMachine`, `SmashCash`, or `StealTV`) with a same-named `Script` that
 exposes an `Event` RemoteEvent. The legit client fires
@@ -357,9 +362,10 @@ Only one prompt pass runs per server visit, because `Main.lua` rejoins after
 the cycle. Higher-paying objects run first. Slot machines only reset when
 `ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not on a timer.
 Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
-`promptAttempts`, `minPromptReward`, `debug`). Set `debug = true` to print one
-`[mini]` console line per cash station and prompt object with its duration,
-position, and result; the default is off.
+`promptAttempts`, `minPromptReward`, `skipPromptPositions`, `debug`). Set
+`debug = true` to print one `[mini]` console line per cash station and prompt
+object with its duration, position, attempt count, and result; the default is
+off.
 
 ## Teleport lock
 

@@ -172,19 +172,32 @@ local function findPromptObjects(core)
 		return {}
 	end
 
-	local minReward = tonumber((core.settings.miniHeists or {}).minPromptReward) or 0
+	local settings = core.settings.miniHeists or {}
+	local minReward = tonumber(settings.minPromptReward) or 0
+	local skipPositions = settings.skipPromptPositions
+	local skipRadius = tonumber(settings.skipPromptRadius) or 6
 	local objects = {}
 	for _, model in ipairs(selection:GetChildren()) do
 		local config = model:IsA("Model") and PROMPT_OBJECTS[model.Name]
 		if config then
 			local part, event = findPromptPart(model, config.part)
 			if part and event then
+				local skip = false
+				if skipPositions then
+					for _, position in ipairs(skipPositions) do
+						if (part.Position - position).Magnitude <= skipRadius then
+							skip = true
+							break
+						end
+					end
+				end
+
 				local reward = config.reward
 				local rewardValue = model:FindFirstChild("CashReward")
 				if rewardValue and rewardValue:IsA("IntValue") then
 					reward = rewardValue.Value
 				end
-				if reward >= minReward then
+				if not skip and reward >= minReward then
 					objects[#objects + 1] = {
 						model = model,
 						part = part,
