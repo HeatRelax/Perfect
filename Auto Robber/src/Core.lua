@@ -801,16 +801,39 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 		return false
 	end
 
-	if (root.Position - position).Magnitude > 8 then
-		root.Position = position
-		task.wait(0.1)
-	end
-
+	-- The server can correct the landing while the promotion replicates.
+	-- Re-spam the destination after the promotion; if the correction still
+	-- wins, report failure so the caller can fall back to normal travel.
 	self:bindDeath()
 	if label then
 		self:setStep(label)
 	end
 	self:waitForCriminal()
+
+	character = player.Character
+	root = character and character:FindFirstChild("HumanoidRootPart")
+	if not character or not character.Parent or not root then
+		return false
+	end
+	if (root.Position - position).Magnitude > 8 then
+		for _ = 1, frames do
+			if self.stopped or self.state.aborted then
+				break
+			end
+			character = player.Character
+			root = character and character:FindFirstChild("HumanoidRootPart")
+			if root then
+				root.Position = position
+			end
+			task.wait()
+		end
+		task.wait(self.settings.movement.respawnSettle or 0.2)
+		character = player.Character
+		root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root or (root.Position - position).Magnitude > 8 then
+			return false
+		end
+	end
 	return true
 end
 
