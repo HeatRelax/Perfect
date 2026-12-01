@@ -482,12 +482,14 @@ Jewelry uses exactly the three requested station visits, in this order:
 `(-83, 31, 823)`, the same station again, then `(-134, 26, 827)`. The very
 first approach to the boxes uses the `SetTeam("Prisoners")` respawn race and
 fires nothing: it only places the character, so server correction cannot pull
-it back to the store front. Because the first point is repeated, the second
-visit immediately runs the normal firing pass from the same spot. Later
-approaches and the in-store moves glide with a sine in/out tween at 30 studs/s
-and a shallow arc; noclip is enabled only for the glide. At each firing
-station it fires every live `JewelBox` three times. The per-box deep sweep is
-disabled (`jewelryDeepSweep = false`), so no extra position is visited.
+it back to the store front. It waits for the server's Criminal promotion, and
+the 13s farm budget starts after this placement, so the promotion wait does not
+eat the firing window. Because the first point is repeated, the second visit
+immediately runs the normal firing pass from the same spot. Later approaches
+and the in-store moves glide with a sine in/out tween at 30 studs/s and a
+shallow arc; noclip is enabled only for the glide. At each firing station it
+fires every live `JewelBox` three times. The per-box deep sweep is disabled
+(`jewelryDeepSweep = false`), so no extra position is visited.
 
 If a start-of-heist station is farther than `jewelryFarPivotDistance` (120
 studs), the character snaps straight to it instead of tweening across the map

@@ -161,8 +161,11 @@ local function sweepStation(core, isLocked, remote, folder, station, label, opti
 	end
 
 	-- The placement pass is done once the character is standing on the
-	-- station; box firing starts on the next visit.
+	-- station; box firing starts on the next visit. A failed respawn can still
+	-- have switched the team before its landing check, so give the server the
+	-- normal promotion window before the next visit starts firing.
 	if placementOnly then
+		core:waitForCriminal()
 		return true
 	end
 
@@ -506,6 +509,13 @@ local function farm(core, isLocked)
 				or nil
 			if not sweepStation(core, isLocked, remote, folder, station, label, options) then
 				return finish(false)
+			end
+
+			-- The first placement is setup, not farm time: it can spend several
+			-- seconds in the SetTeam respawn and Criminal promotion. Start the
+			-- farm-limit budget after it so the boxes still get the full window.
+			if options and options.placementOnly then
+				start = os.clock()
 			end
 
 			if debug then
