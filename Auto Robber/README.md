@@ -300,10 +300,11 @@ next robbery then idles until the server is solo again. Settings live in
 
 After the cash pickups, the sweep also clears the custom-proximity-prompt
 objects that pay well: ATMs (`$1,000`), slot machines (`$1,000`), safes
-(`$1,000`), diamond boxes (`$1,000`-`$2,500`), TVs (`$500`), cash registers
-(`$500`), and Season 2's five Luggage pieces (`$300` each). The single `$100`
-tip jar is skipped. The real payout is read from each model's `CashReward`
-when it has one, so the priority order follows the live values.
+(`$1,000`), diamond boxes (`$1,000`-`$2,500`), TVs (`$500`), and cash registers
+(`$500`). The single `$100` tip jar and Season 2's five Luggage pieces (`$300`
+each) are skipped: each prompt hold costs about 3s, so a $300 object earns far
+less per second than the main heists. The real payout is read from each model's
+`CashReward` when it has one, so the priority order follows the live values.
 
 These objects do not use a `ProximityPrompt`. Each has a part (`ATM`,
 `SlotMachine`, `SmashCash`, or `StealTV`) with a same-named `Script` that
@@ -327,10 +328,9 @@ renamed to `Nope`. That is the fastest safe sequence: the only unavoidable
 cost is the 2.8s hold plus one round trip to confirm the payout.
 
 Tier 1 (ATMs, slot machines, safes, diamond boxes and TVs) runs first; cash
-registers then Luggage run as a second pass. Only one prompt pass runs per
-server visit, because `Main.lua` rejoins after the cycle. Slot machines only
-reset when `ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not
-on a timer.
+registers run as a second pass. Only one prompt pass runs per server visit,
+because `Main.lua` rejoins after the cycle. Slot machines only reset when
+`ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not on a timer.
 Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
 `promptAttempts`).
 

@@ -75,8 +75,8 @@ Shared.settings = {
 		cashCluster = true,
 
 		-- Custom prompt objects (ATMs, slot machines, safes, diamond boxes,
-		-- TVs, cash registers, Luggage) use ReplicatedStorage.PromptHold plus
-		-- the object's Event. The legit client's visual hold is 10 * 0.34 =
+		-- TVs, cash registers) use ReplicatedStorage.PromptHold plus the
+		-- object's Event. The legit client's visual hold is 10 * 0.34 =
 		-- 3.4s; the server guard only requires 2.57s. Live tests put the
 		-- practical floor near 2.6s, so promptHold defaults to 2.8s for a safe
 		-- margin. It is clamped to 2.8-10s so a misconfiguration cannot fall

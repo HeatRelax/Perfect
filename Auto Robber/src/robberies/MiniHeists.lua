@@ -24,9 +24,9 @@
 	polls for the "Nope" markers. A pickup that is still open after the timeout
 	is re-fired from the same pinned station.
 
-	Prompt objects (ATMs, slot machines, safes, diamond boxes, TVs, cash
-	registers and Season 2 Luggage) use the game's custom proximity-prompt
-	flow instead of a ProximityPrompt:
+	Prompt objects (ATMs, slot machines, safes, diamond boxes, TVs and cash
+	registers) use the game's custom proximity-prompt flow instead of a
+	ProximityPrompt:
 
 		workspace.ObjectSelection.ATM (Model)
 			ATM (Part)
@@ -63,8 +63,10 @@ local PROMPT_RANGE = 15
 local CASH_STATION_RANGE = 28
 
 -- Only the objects that pay enough to justify a prompt hold. The $100 TipJar
--- is deliberately absent. Tier 1 runs before the cash registers and Luggage
--- (tier 2). The real payout is read from the model's CashReward when present.
+-- and Season 2 Luggage ($300 per piece) are deliberately absent: a hold costs
+-- about 3s, which is worth far more in the main heists. Tier 1 runs before the
+-- cash registers (tier 2). The real payout is read from the model's CashReward
+-- when present.
 local PROMPT_OBJECTS = {
 	ATM = { part = "ATM", reward = 1000, tier = 1 },
 	SlotMachine = { part = "SlotMachine", reward = 1000, tier = 1 },
@@ -72,7 +74,6 @@ local PROMPT_OBJECTS = {
 	DiamondBox = { part = "SmashCash", reward = 1000, tier = 1 },
 	TV = { part = "StealTV", reward = 500, tier = 1 },
 	CashRegister = { part = "SmashCash", reward = 500, tier = 2 },
-	Luggage = { part = "SmashCash", reward = 300, tier = 2 },
 }
 
 -- One prompt pass is enough for a server visit: Main.lua rejoins after the
@@ -205,9 +206,8 @@ local function isPromptTaken(object)
 end
 
 -- Tier 1 (ATMs, slot machines, safes, diamond boxes, TVs) runs before the
--- cash registers and Luggage. Within a tier the higher payout wins, then the
--- nearest object. The list is re-scanned every step so a reset object can
--- rejoin.
+-- cash registers. Within a tier the higher payout wins, then the nearest
+-- object. The list is re-scanned every step so a reset object can rejoin.
 local function bestPromptObject(root, objects, used)
 	if not root then
 		return nil
