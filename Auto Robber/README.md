@@ -304,13 +304,21 @@ station up to `miniHeists.fireAttempts` (2) times. The pickup list is
 re-scanned every step, so the sweep always targets the closest pickup that is
 still available, including one that respawned mid-sweep.
 
+A station in the middle of a house can be within range of every pickup but
+still only claim one, so after a group only partly fills, each straggler is
+re-fired once from directly above its own part
+(`miniHeists.cashRetryAttempts`, default 1). This recovers the three house
+pickups per cluster that the shared station misses; the airport pair still
+completes in one group fire. The retry only runs for groups with more than
+one member and costs about one round trip per missed pickup.
+
 Pickups respawn after roughly 20-60 seconds, so each boundary sweep takes
 whatever is available without delaying the heist chain. Per-robbery sweeps are
 deliberately gone: waiting on a respawn between heists wastes more time than
 the pickups are worth. A sweep also stops early if another player joins; the
 next robbery then idles until the server is solo again. Settings live in
-`Shared.settings.miniHeists` (`cashCluster`, `confirmTimeout`,
-`fireAttempts`).
+`Shared.settings.miniHeists` (`cashCluster`, `cashRetryAttempts`,
+`confirmTimeout`, `fireAttempts`).
 
 ### Prompt mini heists
 

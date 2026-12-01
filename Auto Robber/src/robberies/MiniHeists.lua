@@ -382,6 +382,17 @@ local function waitForPromptTaken(object, timeout, pollInterval)
 	return isPromptTaken(object)
 end
 
+local function waitForPickupTaken(member, timeout, pollInterval)
+	local deadline = os.clock() + timeout
+	while os.clock() < deadline do
+		if isTaken(member.model) then
+			return true
+		end
+		task.wait(pollInterval)
+	end
+	return isTaken(member.model)
+end
+
 local function runCashSweep(core, settings)
 	local pickups = findPickups(core)
 	if #pickups == 0 then
@@ -544,6 +555,52 @@ local function runCashSweep(core, settings)
 				end
 			end
 			pending = stillPending
+		end
+
+		-- A station in the middle of a house can cover every pickup on paper
+		-- but still only claim the one the server considers reachable. Retry
+		-- each straggler from directly above its own part.
+		if #group > 1 and #pending > 0 then
+			local retryAttempts = math.max(1, math.floor(settings.cashRetryAttempts or 1))
+			for _, member in ipairs(pending) do
+				if core:isDead() then
+					break
+				end
+				if isTaken(member.model)
+					or member.part.Parent ~= member.model
+					or not member.event.Parent then
+					continue
+				end
+
+				local memberTarget = CFrame.new(
+					member.part.Position + Vector3.new(0, tpHeight, 0)
+				)
+				character:PivotTo(memberTarget)
+				core:enforcePosition(
+					memberTarget,
+					preFireDelay + confirmTimeout + 0.5
+				)
+				task.wait(preFireDelay)
+
+				for attempt = 1, retryAttempts do
+					if isTaken(member.model) or not member.event.Parent then
+						break
+					end
+					core:enforcePosition(memberTarget, confirmTimeout + 0.5)
+					member.event:FireServer(member.part)
+					if waitForPickupTaken(member, confirmTimeout, pollInterval) then
+						break
+					end
+					if attempt < retryAttempts then
+						character:PivotTo(memberTarget)
+						core:enforcePosition(
+							memberTarget,
+							preFireDelay + confirmTimeout + 0.5
+						)
+						task.wait(preFireDelay)
+					end
+				end
+			end
 		end
 
 		local groupTaken = 0
@@ -720,6 +777,7 @@ local function runPromptSweep(core, settings)
 		task.wait(preFireDelay)
 
 		local taken = false
+		local attemptsUsed = 0
 		for attempt = 1, attempts do
 			if core:isDead() then
 				break
@@ -739,6 +797,7 @@ local function runPromptSweep(core, settings)
 			-- hold, then refresh once more before the Event.
 			core:enforcePosition(targetCFrame, holdTime + confirmTimeout + 0.5)
 
+			attemptsUsed += 1
 			promptHold:FireServer(object.part)
 			task.wait(holdTime)
 
@@ -782,13 +841,14 @@ local function runPromptSweep(core, settings)
 
 		if debug then
 			print(string.format(
-				"[mini] prompt %s $%d at %.0f,%.0f,%.0f took %.2fs taken=%s",
+				"[mini] prompt %s $%d at %.0f,%.0f,%.0f took %.2fs attempts=%d taken=%s",
 				objectName,
 				objectReward,
 				objectPosition.X,
 				objectPosition.Y,
 				objectPosition.Z,
 				os.clock() - objectStartedAt,
+				attemptsUsed,
 				tostring(taken)
 			))
 		end

@@ -87,6 +87,13 @@ Shared.settings = {
 		-- nearby group and fires every pickup in range together.
 		cashCluster = true,
 
+		-- A station placed in the middle of a house can cover every pickup
+		-- within 28 studs but still only claim one, because the server checks
+		-- each pickup from the player's actual position. After a group only
+		-- partly fills, each straggler is re-fired once from directly above
+		-- its own part. Raise this if a house pickup is still missed.
+		cashRetryAttempts = 1,
+
 		-- Custom prompt objects (ATMs, slot machines, safes, diamond boxes,
 		-- TVs, cash registers) use ReplicatedStorage.PromptHold plus the
 		-- object's Event. The legit client's visual hold is 10 * 0.34 =
