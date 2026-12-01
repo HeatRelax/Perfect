@@ -332,10 +332,11 @@ heists. Lower `minPromptReward` to `500` to restore the TVs and registers. The
 real payout is read from each model's `CashReward` when it has one, so the
 threshold and priority order follow the live values.
 
-One Season 2 slot machine at `(1723, 27, 743)` rejected every hold across
-three live cycles (two attempts each) while the neighboring slots paid, so
-`miniHeists.skipPromptPositions` skips it by position within
-`skipPromptRadius` (6 studs). Remove that entry if the map changes.
+Two Season 2 slot machines near the casino ceiling at `(1723, 27, 743)` and
+`(1731, 27, 762)` rejected holds repeatedly while the two open-floor slots
+paid: the first failed every live cycle, the second failed 2 of 5. Both are
+skipped by `miniHeists.skipPromptPositions` within `skipPromptRadius`
+(6 studs). Remove an entry if the map changes.
 
 These objects do not use a `ProximityPrompt`. Each has a part (`ATM`,
 `SlotMachine`, `SmashCash`, or `StealTV`) with a same-named `Script` that

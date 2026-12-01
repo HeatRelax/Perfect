@@ -116,12 +116,15 @@ Shared.settings = {
 		-- 0 to sweep every entry in PROMPT_OBJECTS.
 		minPromptReward = 1000,
 
-		-- This Season 2 slot machine rejected every hold in three live
-		-- cycles (two attempts each) while the neighboring slots paid, so it
-		-- is skipped by position. Remove the entry if the map changes. The
-		-- radius absorbs small part movement.
+		-- Two Season 2 slot machines at (1723, 27, 743) and (1731, 27, 762)
+		-- rejected holds repeatedly while the two open-floor slots paid: the
+		-- first failed every live cycle, the second failed 2 of 5. They sit
+		-- near the casino ceiling, so the hold is unreliable. Skip them by
+		-- position; remove an entry if the map changes. The radius absorbs
+		-- small part movement.
 		skipPromptPositions = {
 			Vector3.new(1723, 27, 743),
+			Vector3.new(1731, 27, 762),
 		},
 		skipPromptRadius = 6,
 
