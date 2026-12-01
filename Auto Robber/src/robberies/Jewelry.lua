@@ -166,6 +166,7 @@ end
 -- fire it from a few studs below, where the server's hit range still reaches.
 local function deepSweep(core, isLocked, remote, folder, label)
 	local movement = core.settings.movement
+	local target = core:getHeistTarget(Jewelry)
 	local waitTime = math.max(core:getBaseWait(), movement.jewelryStationWait or 0.2)
 	local yOffset = movement.boxYOffset or -6
 	local passes = math.max(1, math.floor(movement.jewelryPasses or 3))
@@ -216,7 +217,7 @@ local function deepSweep(core, isLocked, remote, folder, label)
 			end
 		end
 
-		if core:hasCash(Jewelry.targetCash) then
+		if core:hasCash(target) then
 			core:setStep(label)
 			return finish(true)
 		end
@@ -366,7 +367,8 @@ local function farm(core, isLocked)
 		return false
 	end
 
-	local label = "Robbing Jewelry (" .. Jewelry.targetCash .. ", base " .. Jewelry.baseTarget .. ")"
+	local target = core:getHeistTarget(Jewelry)
+	local label = "Robbing Jewelry (" .. target .. ", base " .. Jewelry.baseTarget .. ")"
 	core:setStep(label)
 
 	-- Jewelry boxes restock, so a bag that is not full yet can keep filling.
@@ -413,7 +415,7 @@ local function farm(core, isLocked)
 	local restockNotified = false
 	local cycle = 0
 
-	while not core:hasCash(Jewelry.targetCash) do
+	while not core:hasCash(target) do
 		if core.stopped then
 			return finish(false)
 		end
@@ -436,7 +438,7 @@ local function farm(core, isLocked)
 			warn(string.format(
 				"Reached Jewelry farm limit (%ss) before hitting %s - collecting partial bag",
 				tostring(farmLimit),
-				Jewelry.targetCash
+				target
 			))
 			if core.stats then
 				core.stats:recordEvent(string.format(
@@ -485,7 +487,7 @@ local function farm(core, isLocked)
 				)
 			end
 
-			if core:hasCash(Jewelry.targetCash) then
+			if core:hasCash(target) then
 				return finish(not core:isDead() and not isLocked())
 			end
 		end
@@ -511,7 +513,7 @@ local function farm(core, isLocked)
 				return finish(false)
 			end
 			lastEarned = core:getHeistEarned()
-			if core:hasCash(Jewelry.targetCash) then
+			if core:hasCash(target) then
 				return finish(not core:isDead() and not isLocked())
 			end
 		end

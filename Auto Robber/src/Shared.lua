@@ -11,6 +11,7 @@ local lighting = game:GetService("Lighting")
 local starterGui = game:GetService("StarterGui")
 local httpService = game:GetService("HttpService")
 local statsService = game:GetService("Stats")
+local marketplaceService = game:GetService("MarketplaceService")
 
 local Shared = {}
 
@@ -28,6 +29,7 @@ Shared.services = {
 	starterGui = starterGui,
 	httpService = httpService,
 	statsService = statsService,
+	marketplaceService = marketplaceService,
 }
 
 Shared.settings = {
@@ -180,6 +182,15 @@ Shared.settings = {
 		deferCollect = false,
 		walletCapacity = 35000,
 		walletSafety = 1000,
+	},
+
+	-- Mad City VIP doubles every main-heist payout. Ownership is checked once
+	-- per session through MarketplaceService; the doubled targets are only
+	-- used when this pass is owned. Without it (or if the lookup fails), the
+	-- farm stops at the base payout the game actually grants.
+	vip = {
+		enabled = true,
+		gamepassId = 1999880424,
 	},
 
 	timing = {

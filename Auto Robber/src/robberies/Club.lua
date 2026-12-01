@@ -14,10 +14,11 @@ function Club.run(core)
 		return false
 	end
 
+	local target = core:getHeistTarget(Club)
 	if not core:waitForCash(
-		Club.targetCash,
+		target,
 		isLocked,
-		"Robbing Club (" .. Club.targetCash .. ", base " .. Club.baseTarget .. ")",
+		"Robbing Club (" .. target .. ", base " .. Club.baseTarget .. ")",
 		"Club",
 		Club.baseTarget
 	) then

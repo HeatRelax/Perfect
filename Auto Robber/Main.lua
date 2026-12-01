@@ -196,8 +196,9 @@ local function runRobbery(robbery)
 		return true
 	end
 	-- Deferred collection keeps loot in the bag. Bank it first only when this
-	-- heist's maximum payout would not fit in the wallet.
-	if not core:prepareForHeist(robbery.name, robbery.targetCash) then
+	-- heist's maximum payout would not fit in the wallet. The effective target
+	-- is the base payout unless the VIP gamepass is owned.
+	if not core:prepareForHeist(robbery.name, core:getHeistTarget(robbery)) then
 		return false
 	end
 	if robbery.run(core) then

@@ -99,17 +99,23 @@ The collect/bank teleport is the same 50-frame position spam at
 `settings.finalCFrame` (2023, 26, 424), but without `SetTeam`, so banking never
 respawns the character or destroys the bag.
 
-Robbery cash targets (the four main heists use the doubled VIP values):
+Robbery cash targets. VIP is detected from gamepass `1999880424`; owners earn
+double and use the doubled target, while everyone else stops at the base
+payout the game actually grants:
 
-| Robbery | Target |
-| --- | --- |
-| Bank | `$6000` |
-| Casino | `$8000` |
-| Club | `$12000` |
-| Jewelry | `$10000` |
-| Ship | `$4000` (fixed) |
+| Robbery | VIP target (2x) | Base target |
+| --- | --- | --- |
+| Bank | `$6000` | `$3000` |
+| Casino | `$8000` | `$4000` |
+| Club | `$12000` | `$6000` |
+| Jewelry | `$10000` | `$5000` |
+| Ship | `$4000` (fixed) | `$4000` (fixed) |
 
-The Ship payout is fixed at `$4000`; it is not affected by the 2x bonus.
+The Ship payout is fixed at `$4000`; it is not affected by the VIP bonus.
+VIP ownership is checked once per session with
+`MarketplaceService:UserOwnsGamePassAsync` and cached. If the lookup fails,
+the round uses the base target and the next heist retries the check; a
+non-VIP never waits for money the game will not pay.
 
 By default `Shared.settings.skipCasino = true` leaves Casino out of the cycle.
 It pays `$8,000` but takes about 42s on the live server (`~$190/s`), below the
@@ -141,24 +147,16 @@ hit), so the `Robbery Success!` label no longer ends a round early. The event
 log reports `Jewelry: boxes empty, waiting for restock` and
 `Jewelry: boxes restocked, resuming` when that happens.
 
-The doubled targets stay in place so the script immediately takes advantage
-of the 2x bonus if the game re-enables it. While 2x is off, every round caps at
-half the doubled target, so each robbery also defines a `baseTarget`:
-
-| Robbery | 2x target | Base cap |
-| --- | --- | --- |
-| Bank | `$6000` | `$3000` |
-| Casino | `$8000` | `$4000` |
-| Club | `$12000` | `$6000` |
-| Jewelry | `$10000` | `$5000` |
-
-When this heist's earned delta reaches its `baseTarget` and stops growing,
-the round is complete after `baseCapTimeout` (2s). If 2x is active, the bag
-keeps filling past the base cap toward the full doubled target, so nothing is
-collected early. At the doubled target the round completes on the next check
-with no confirm delay, so the next heist starts immediately. Jewelry skips the
-base-cap shortcut and always waits for the full target, because its boxes
-restock.
+Each robbery defines both `targetCash` (the doubled VIP target) and
+`baseTarget`. `Core:getHeistTarget` returns the doubled target only when
+gamepass `1999880424` is owned; otherwise it returns the base target, so a
+non-VIP round completes at the real cap instead of waiting for impossible
+money. The doubled target is definitive and completes on the next check with
+no confirm delay. The base-cap shortcut only applies while waiting for a
+target higher than the base: when this heist's earned delta reaches
+`baseTarget` and stays flat for `baseCapTimeout` (2s), the round is complete.
+Jewelry sets `requireMax` and always waits for its effective target, because
+its boxes restock and the bag can keep filling.
 
 Two timers keep depleted servers from wasting a full farm cycle:
 
@@ -219,6 +217,9 @@ Settings:
 - `movement.baseTeleportFrames` (50) — position writes per bank.
 - `miniHeists.respawnEveryTeleport` (true) — respawn on every mini-heist
   teleport. Set to `false` to respawn only on the first move of a sweep.
+- `vip.enabled` (true) — check the VIP gamepass once per session.
+- `vip.gamepassId` (1999880424) — the VIP gamepass; owning it doubles the
+  main-heist targets. Without it the base targets are used.
 
 ## Anti-AFK
 

@@ -14,10 +14,11 @@ function Bank.run(core)
 		return false
 	end
 
+	local target = core:getHeistTarget(Bank)
 	if not core:waitForCash(
-		Bank.targetCash,
+		target,
 		isLocked,
-		"Robbing Bank (" .. Bank.targetCash .. ", base " .. Bank.baseTarget .. ")",
+		"Robbing Bank (" .. target .. ", base " .. Bank.baseTarget .. ")",
 		"Bank",
 		Bank.baseTarget
 	) then

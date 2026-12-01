@@ -64,7 +64,8 @@ local function farm(core, isLocked)
 		return false
 	end
 
-	core:setStep("Robbing Casino (" .. Casino.targetCash .. ", base " .. Casino.baseTarget .. ")")
+	local target = core:getHeistTarget(Casino)
+	core:setStep("Robbing Casino (" .. target .. ", base " .. Casino.baseTarget .. ")")
 	core.state.midHeist = true
 
 	-- Once the levers open the vault the game fills the bag by itself while
@@ -96,7 +97,7 @@ local function farm(core, isLocked)
 	local noclipConnection = core:startNoclip(isLocked)
 	local leversOpen = false
 
-	while not core:hasCash(Casino.targetCash) do
+	while not core:hasCash(target) do
 		if isLocked() or core:isDead() then
 			core.state.midHeist = false
 			core:stopNoclip(noclipConnection)
@@ -105,7 +106,7 @@ local function farm(core, isLocked)
 		end
 
 		if core:hasOtherPlayers() then
-			if not core:waitForSolo(isLocked, "Robbing Casino (" .. Casino.targetCash .. ")") then
+			if not core:waitForSolo(isLocked, "Robbing Casino (" .. target .. ")") then
 				core.state.midHeist = false
 				core:stopNoclip(noclipConnection)
 				return false

@@ -543,6 +543,66 @@ function Core:hasCash(targetText)
 	return false
 end
 
+-- Mad City VIP (gamepass 1999880424) doubles every main-heist payout. Check
+-- ownership once per session and cache it: the target helper runs inside heist
+-- loops, and a yielding web call there would add a round trip to every check.
+-- A failed lookup is not cached, so the next heist retries it.
+function Core:hasVIP()
+	if self.state.vipOwned ~= nil then
+		return self.state.vipOwned
+	end
+
+	local vip = self.settings.vip or {}
+	if vip.enabled == false then
+		self.state.vipOwned = false
+		return false
+	end
+
+	local player = self.shared.getPlayer()
+	local marketplace = self.services.marketplaceService
+	if not player or not marketplace then
+		return false
+	end
+
+	local gamepassId = tonumber(vip.gamepassId) or 1999880424
+	for attempt = 1, 3 do
+		local ok, owns = pcall(function()
+			return marketplace:UserOwnsGamePassAsync(player.UserId, gamepassId)
+		end)
+		if ok then
+			self.state.vipOwned = owns == true
+			if self.stats then
+				self.stats:recordEvent(self.state.vipOwned
+					and "VIP gamepass owned - doubled payout targets"
+					or "VIP gamepass not owned - base payout targets")
+			end
+			return self.state.vipOwned
+		end
+		if attempt < 3 then
+			task.wait(0.5)
+		end
+	end
+
+	-- The lookup failed. Keep it uncached so the next heist retries.
+	warn("VIP gamepass check failed; using base payout targets this round")
+	return false
+end
+
+-- Effective payout target for a robbery. VIP keeps the doubled target;
+-- everyone else stops at the base payout. Ship has no baseTarget because its
+-- payout is fixed and not affected by the VIP bonus.
+function Core:getHeistTarget(robbery)
+	local target = robbery.targetCash
+	local base = robbery.baseTarget
+	if not base then
+		return target
+	end
+	if self:hasVIP() then
+		return target or base
+	end
+	return base
+end
+
 -- True when the bag has shown no growth for `timeout` seconds, which means
 -- the heist is still on the server's loot cooldown.
 function Core:heistStalled(timeout)
