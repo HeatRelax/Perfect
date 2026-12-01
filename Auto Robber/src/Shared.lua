@@ -131,7 +131,7 @@ Shared.settings = {
 		-- Print one console line per cash station and prompt object with its
 		-- duration, position, and result. Use this to check whether a slow
 		-- house object is worth its hold; it is off for normal runs.
-		debug = true,
+		debug = false,
 	},
 
 	-- Heist loot stays in the bag until it is banked at the criminal base.
