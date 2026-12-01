@@ -588,19 +588,24 @@ function Core:hasVIP()
 	return false
 end
 
--- Effective payout target for a robbery. VIP keeps the doubled target;
--- everyone else stops at the base payout. Ship has no baseTarget because its
--- payout is fixed and not affected by the VIP bonus.
+-- Effective payout target for a robbery. VIP earns base x2, so the target is
+-- computed from `baseTarget` instead of trusting a separately maintained
+-- string. Without VIP (or with the pass disabled) the farm stops at the base
+-- payout. Ship has no baseTarget because its payout is fixed and not affected
+-- by the VIP bonus.
 function Core:getHeistTarget(robbery)
-	local target = robbery.targetCash
 	local base = robbery.baseTarget
 	if not base then
-		return target
+		return robbery.targetCash
 	end
-	if self:hasVIP() then
-		return target or base
+	if not self:hasVIP() then
+		return base
 	end
-	return base
+	local baseValue = self.shared.parseCash(base)
+	if baseValue and baseValue > 0 then
+		return "$" .. self.shared.formatNumber(baseValue * 2)
+	end
+	return robbery.targetCash or base
 end
 
 -- True when the bag has shown no growth for `timeout` seconds, which means

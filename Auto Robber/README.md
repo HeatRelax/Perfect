@@ -147,16 +147,16 @@ hit), so the `Robbery Success!` label no longer ends a round early. The event
 log reports `Jewelry: boxes empty, waiting for restock` and
 `Jewelry: boxes restocked, resuming` when that happens.
 
-Each robbery defines both `targetCash` (the doubled VIP target) and
-`baseTarget`. `Core:getHeistTarget` returns the doubled target only when
-gamepass `1999880424` is owned; otherwise it returns the base target, so a
-non-VIP round completes at the real cap instead of waiting for impossible
-money. The doubled target is definitive and completes on the next check with
-no confirm delay. The base-cap shortcut only applies while waiting for a
-target higher than the base: when this heist's earned delta reaches
-`baseTarget` and stays flat for `baseCapTimeout` (2s), the round is complete.
-Jewelry sets `requireMax` and always waits for its effective target, because
-its boxes restock and the bag can keep filling.
+Each robbery defines its `baseTarget` (and `targetCash` for reference).
+`Core:getHeistTarget` returns `base x2` only when gamepass `1999880424` is
+owned; otherwise it returns the base target, so a non-VIP round completes at
+the real cap instead of waiting for impossible money. The doubled target is
+definitive and completes on the next check with no confirm delay. The base-cap
+shortcut only applies while waiting for a target higher than the base: when
+this heist's earned delta reaches `baseTarget` and stays flat for
+`baseCapTimeout` (2s), the round is complete. Jewelry sets `requireMax` and
+always waits for its effective target, because its boxes restock and the bag
+can keep filling.
 
 Two timers keep depleted servers from wasting a full farm cycle:
 
