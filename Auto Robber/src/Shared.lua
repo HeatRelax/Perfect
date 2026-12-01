@@ -109,10 +109,10 @@ Shared.settings = {
 		bagSettleTime = 1.5,
 
 		-- A round caps at the base payout without VIP and at twice the base
-		-- with it. Once the earned amount reaches a cap and stays flat for
-		-- this long, the heist is done and the bag can be delivered.
+		-- with it. The doubled target is definitive and completes instantly.
+		-- The base cap is only accepted once the earned amount stays flat
+		-- for this long, so a mid-fill pause cannot collect early.
 		baseCapTimeout = 2,
-		maxConfirmTime = 0.3,
 		maxFarmSeconds = 120,
 
 		-- Jewelry waits through restock gaps until the bag reaches the full

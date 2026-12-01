@@ -136,9 +136,10 @@ half the doubled target, so each robbery also defines a `baseTarget`:
 When this heist's earned delta reaches its `baseTarget` and stops growing,
 the round is complete after `baseCapTimeout` (2s). If 2x is active, the bag
 keeps filling past the base cap toward the full doubled target, so nothing is
-collected early. At the doubled target the round is complete after
-`maxConfirmTime` (0.3s). Jewelry skips the base-cap shortcut and always waits
-for the full target, because its boxes restock.
+collected early. At the doubled target the round completes on the next check
+with no confirm delay, so the next heist starts immediately. Jewelry skips the
+base-cap shortcut and always waits for the full target, because its boxes
+restock.
 
 Two timers keep depleted servers from wasting a full farm cycle:
 

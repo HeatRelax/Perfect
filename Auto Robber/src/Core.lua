@@ -482,9 +482,10 @@ function Core:hasCash(targetText)
 
 	-- This heist's payout must reach its known maximum (the game cannot pay
 	-- more) and the bag must have grown since the baseline, so either a stale
-	-- bag or loot queued by an earlier heist cannot complete this one.
-	if maxTarget > 0 and fresh and reached >= maxTarget
-		and flat >= (timing.maxConfirmTime or 0.3) then
+	-- bag or loot queued by an earlier heist cannot complete this one. The
+	-- maximum is definitive, so there is no confirm delay: the next check
+	-- after the bag hits it starts the next heist immediately.
+	if maxTarget > 0 and fresh and reached >= maxTarget then
 		return true
 	end
 
@@ -2485,7 +2486,9 @@ function Core:runCashLoop(targetText, isLocked, name, baseTargetText, options)
 			return "timeout"
 		end
 
-		task.wait(0.05)
+		-- Tight poll: a completed bag should hand off to the next heist on
+		-- the next frame, not up to 50ms later.
+		task.wait(0.02)
 	end
 	if self.stopped or self.state.aborted then
 		return "fail"

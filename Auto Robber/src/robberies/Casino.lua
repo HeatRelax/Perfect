@@ -139,7 +139,7 @@ local function farm(core, isLocked)
 			break
 		end
 
-		task.wait(0.05)
+		task.wait(0.02)
 	end
 
 	core.state.midHeist = false
