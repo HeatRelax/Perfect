@@ -33,6 +33,13 @@ Shared.services = {
 Shared.settings = {
 	-- Ship is checked before Casino and Bank when docked.
 	robberyOrder = { "Jewelry", "Club", "Ship", "Casino", "Bank" },
+
+	-- Casino pays $8,000 but takes about 42s on the live server (~$190/s),
+	-- which is below the rest of the cycle. Skipping it frees that time for
+	-- a fresh server and keeps the queued loot under the wallet cap, so no
+	-- mid-cycle base trip is needed. Set to false to run the five-heist order.
+	skipCasino = true,
+
 	finalCFrame = CFrame.new(2137, 26, 363),
 
 	movement = {
@@ -84,6 +91,12 @@ Shared.settings = {
 		promptEnabled = true,
 		promptHold = 2.8,
 		promptAttempts = 2,
+
+		-- A prompt hold costs about 3s, so only objects that pay at least
+		-- this much are swept. The default drops the $500 TVs and cash
+		-- registers (and anything cheaper); set to 500 to restore them, or
+		-- 0 to sweep every entry in PROMPT_OBJECTS.
+		minPromptReward = 1000,
 	},
 
 	-- Heist loot stays in the bag until it is banked at the criminal base.
@@ -101,7 +114,7 @@ Shared.settings = {
 		-- full timeout.
 		ventWait = 1.5,
 		leverRefire = 0.5,
-		bagAppearTimeout = 20,
+		bagAppearTimeout = 10,
 
 		-- The bag HUD can show the previous heist's amount for a moment after
 		-- arriving. Whatever it shows during this window becomes the stale

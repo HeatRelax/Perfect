@@ -100,6 +100,11 @@ Robbery cash targets (the four main heists use the doubled VIP values):
 
 The Ship payout is fixed at `$4000`; it is not affected by the 2x bonus.
 
+By default `Shared.settings.skipCasino = true` leaves Casino out of the cycle.
+It pays `$8,000` but takes about 42s on the live server (`~$190/s`), below the
+rest of the cycle, so that time is better spent starting a fresh server. Set
+`skipCasino = false` to restore the five-heist order.
+
 A robbery only counts loot that belongs to its own round. In the default
 deferred mode the bag already holds every earlier heist's loot, so the exact
 queued total is the baseline and the `bagSettleTime` wait is skipped. A round
@@ -143,7 +148,7 @@ restock.
 
 Two timers keep depleted servers from wasting a full farm cycle:
 
-- `bagAppearTimeout` (20s): if the bag has not grown at all, the robbery is
+- `bagAppearTimeout` (10s): if the bag has not grown at all, the robbery is
   still on the server's loot cooldown, so it is skipped and the next robbery
   starts.
 - `maxFarmSeconds` (120s, Jewelry 180s): the hard cap on any single farm.
@@ -154,8 +159,8 @@ Skips are recorded in the event log, for example
 ## Cycle
 
 1. Sweep the mini heists once, before Jewelry.
-2. Run `robberyOrder` (Jewelry, Club, Ship, Casino, Bank), skipping heists
-   that are already done or not available.
+2. Run `robberyOrder` (Jewelry, Club, Ship, Bank; Casino is skipped by
+   default), skipping heists that are already done or not available.
 3. Sweep the mini heists once more after the last heist.
 4. Bank every queued heist payout in one final base trip.
 5. Rejoin for a fresh server.
@@ -165,17 +170,18 @@ Skips are recorded in the event log, for example
 By default (`Shared.settings.heists.deferCollect = true`) a heist does not
 teleport to the collect point. When its target is reached, the script records
 the per-heist stats, adds the payout to the queued total, marks the heist done,
-and moves straight to the next heist. This removes four base trips from a
-normal five-heist cycle.
+and moves straight to the next heist. This removes the per-heist base trips.
 
 Mad City's wallet holds `$35,000`. Before each heist,
 `core:prepareForHeist(name, target)` checks whether the queued total plus that
 heist's maximum payout would overflow the usable wallet
 (`walletCapacity - walletSafety`, default `$35,000 - $1,000`). If it would, the
-script makes one mid-cycle base trip with `core:flushCollect()`. With the
-current doubled targets (40,000 total) that check flushes once before Bank;
-the last heist's loot is banked by the final collect after the closing
-mini-heist sweep.
+script makes one mid-cycle base trip with `core:flushCollect()`. With Casino
+skipped, the queued total (Jewelry `$10,000` + Club `$12,000` + Ship `$4,000` +
+Bank `$6,000` = `$32,000`) fits under the `$34,000` usable limit, so no
+mid-cycle trip is needed. If `skipCasino = false`, the five-heist total is
+`$40,000` and the check flushes once before Bank. Either way, the last heist's
+loot is banked by the final collect after the closing mini-heist sweep.
 
 `core:flushCollect(label)` is the only deferred-mode collect teleport. It
 parks on `settings.finalCFrame` for `core:getCollectWait()` (live ping plus
@@ -204,19 +210,20 @@ connection is removed in `Core:stop()`.
 (60s) as a backup while another player is in the server and the bot is parked
 at the base.
 
-## Bank, Casino, Club, and Ship farm spots
+## Bank, Club, Ship, and Casino farm spots
 
-These four heists fill the bag automatically while the character stands on the
+These heists fill the bag automatically while the character stands on the
 marked payout spot. After the teleport, `core:waitForCash` calls
 `core:holdPosition(root.CFrame)`, which re-applies the position on every
 `RunService.Stepped` frame for the whole farm, so gravity, physics, or server
 position correction cannot drag the character off the spot.
 
-Casino is the only one that needs an action: the four levers must be pushed to
-open the vault. The script fires them every `timing.leverRefire` (0.5s) until
-the bag starts growing, then stops and lets the game fill the bag. Bank, Club,
-and Ship do no actions at all: the character stays put until the bag reaches
-its determined amount, then the loot is queued for the cycle's base trip.
+Casino is skipped by default (`skipCasino = true`). When it is enabled, it is
+the only one that needs an action: the four levers must be pushed to open the
+vault. The script fires them every `timing.leverRefire` (0.5s) until the bag
+starts growing, then stops and lets the game fill the bag. Bank, Club, and
+Ship do no actions at all: the character stays put until the bag reaches its
+determined amount, then the loot is queued for the cycle's base trip.
 
 ## Ship
 
@@ -239,12 +246,12 @@ While the heist is running, a `RunService.Heartbeat` watcher tracks
 `CargoBoat.ShipBody` every frame. A move of more than 0.75 studs from the dock
 position, or 0.05 of orientation drift, held for 0.2s counts as the boat
 leaving. The farm stops immediately, the partial bag is collected, and the
-cycle continues instead of waiting out the 20s no-loot timeout. The 0.75-stud
+cycle continues instead of waiting out the 10s no-loot timeout. The 0.75-stud
 threshold is intentionally looser than the 0.1-stud dock check so normal boat
 jitter cannot trigger a false departure.
 
-The ship is checked at its own turn in the order and again before Casino and
-Bank. It never jumps ahead of Jewelry or Club.
+The ship is checked at its own turn in the order and again before Bank (and
+before Casino when it is enabled). It never jumps ahead of Jewelry or Club.
 
 ## Another player joins
 
@@ -298,13 +305,15 @@ next robbery then idles until the server is solo again. Settings live in
 
 ### Prompt mini heists
 
-After the cash pickups, the sweep also clears the custom-proximity-prompt
-objects that pay well: ATMs (`$1,000`), slot machines (`$1,000`), safes
-(`$1,000`), diamond boxes (`$1,000`-`$2,500`), TVs (`$500`), and cash registers
-(`$500`). The single `$100` tip jar and Season 2's five Luggage pieces (`$300`
-each) are skipped: each prompt hold costs about 3s, so a $300 object earns far
-less per second than the main heists. The real payout is read from each model's
-`CashReward` when it has one, so the priority order follows the live values.
+After the cash pickups, the sweep clears the custom-proximity-prompt objects
+that pay at least `miniHeists.minPromptReward` (default `$1,000`): ATMs
+(`$1,000`), slot machines (`$1,000`), safes (`$1,000`), and diamond boxes
+(`$1,000`-`$2,500`). The `$500` TVs and cash registers, the single `$100` tip
+jar, and Season 2's five Luggage pieces (`$300` each) are skipped: each prompt
+hold costs about 3s, so those objects earn far less per second than the main
+heists. Lower `minPromptReward` to `500` to restore the TVs and registers. The
+real payout is read from each model's `CashReward` when it has one, so the
+threshold and priority order follow the live values.
 
 These objects do not use a `ProximityPrompt`. Each has a part (`ATM`,
 `SlotMachine`, `SmashCash`, or `StealTV`) with a same-named `Script` that
@@ -327,12 +336,11 @@ the position to replicate, holds once, and moves on as soon as the part is
 renamed to `Nope`. That is the fastest safe sequence: the only unavoidable
 cost is the 2.8s hold plus one round trip to confirm the payout.
 
-Tier 1 (ATMs, slot machines, safes, diamond boxes and TVs) runs first; cash
-registers run as a second pass. Only one prompt pass runs per server visit,
-because `Main.lua` rejoins after the cycle. Slot machines only reset when
+Only one prompt pass runs per server visit, because `Main.lua` rejoins after
+the cycle. Higher-paying objects run first. Slot machines only reset when
 `ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not on a timer.
 Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
-`promptAttempts`).
+`promptAttempts`, `minPromptReward`).
 
 ## Teleport lock
 
@@ -348,7 +356,7 @@ never blocked:
 
 - `movement.teleportLockTime` (0.6s) — how long the target is re-applied.
 - `core:holdPosition(cframe)` extends the same lock for the whole farm
-  (`maxFarmSeconds`); Bank, Casino, Club, and Ship use it so the bag keeps
+  (`maxFarmSeconds`); Bank, Club, Ship, and Casino use it so the bag keeps
   filling.
 - The collect base teleport holds `settings.finalCFrame` for the collect wait
   plus 0.25s, and the idle loop refreshes the same lock every tick.
@@ -383,7 +391,7 @@ fully event-driven: `workspace.JewelryStore.JewelryVent.Vent.Break` is watched
 before the trigger fires, and the station volleys start on the frame that
 sound plays. Character movement remains a fallback if the sound is missing,
 with `timing.ventWait` (1.5s) only as a safety cap. Other checks were
-tightened as well: the cash target polls every 50ms, guards every 50ms, Casino
+tightened as well: the cash target polls every 20ms, guards every 50ms, Casino
 levers refire every 0.5s, and Jewelry volleys every 0.1s.
 
 ## Jewelry box farm
@@ -573,8 +581,9 @@ If the repo or folder moves, update `baseUrl` at the top of `Main.lua`.
 - `src/Stats.lua` — runtime stats and local persistence
 - `src/Performance.lua` — automatic performance boost (3D rendering stays on)
 - `src/robberies/MiniHeists.lua` — fast sweep of the map cash pickups at the start and end of a cycle
-- Robbery order lives in `Shared.settings.robberyOrder`; Ship sits between
-  Club and Casino and is also checked before Bank/Casino and mini sweeps
+- Robbery order lives in `Shared.settings.robberyOrder`; Casino is skipped by
+  default (`skipCasino`), and Ship sits between Club and Bank and is also
+  checked before Bank (and before Casino when it is enabled)
 
 ### Adding a robbery
 

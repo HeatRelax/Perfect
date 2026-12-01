@@ -24,9 +24,9 @@
 	polls for the "Nope" markers. A pickup that is still open after the timeout
 	is re-fired from the same pinned station.
 
-	Prompt objects (ATMs, slot machines, safes, diamond boxes, TVs and cash
-	registers) use the game's custom proximity-prompt flow instead of a
-	ProximityPrompt:
+	Prompt objects (ATMs, slot machines, safes and diamond boxes by default;
+	TVs and cash registers only when miniHeists.minPromptReward is lowered)
+	use the game's custom proximity-prompt flow instead of a ProximityPrompt:
 
 		workspace.ObjectSelection.ATM (Model)
 			ATM (Part)
@@ -62,11 +62,12 @@ local PROMPT_RANGE = 15
 -- safely inside that check.
 local CASH_STATION_RANGE = 28
 
--- Only the objects that pay enough to justify a prompt hold. The $100 TipJar
--- and Season 2 Luggage ($300 per piece) are deliberately absent: a hold costs
--- about 3s, which is worth far more in the main heists. Tier 1 runs before the
--- cash registers (tier 2). The real payout is read from the model's CashReward
--- when present.
+-- Every prompt object the sweep knows about. The $100 TipJar and Season 2
+-- Luggage ($300 per piece) are deliberately absent: a hold costs about 3s,
+-- which is worth far more in the main heists. The $500 TV and cash-register
+-- entries stay here so lowering miniHeists.minPromptReward can restore them,
+-- but the default $1,000 threshold skips them. Tier 1 runs before tier 2.
+-- The real payout is read from the model's CashReward when present.
 local PROMPT_OBJECTS = {
 	ATM = { part = "ATM", reward = 1000, tier = 1 },
 	SlotMachine = { part = "SlotMachine", reward = 1000, tier = 1 },
@@ -171,6 +172,7 @@ local function findPromptObjects(core)
 		return {}
 	end
 
+	local minReward = tonumber((core.settings.miniHeists or {}).minPromptReward) or 0
 	local objects = {}
 	for _, model in ipairs(selection:GetChildren()) do
 		local config = model:IsA("Model") and PROMPT_OBJECTS[model.Name]
@@ -182,13 +184,15 @@ local function findPromptObjects(core)
 				if rewardValue and rewardValue:IsA("IntValue") then
 					reward = rewardValue.Value
 				end
-				objects[#objects + 1] = {
-					model = model,
-					part = part,
-					event = event,
-					reward = reward,
-					tier = config.tier,
-				}
+				if reward >= minReward then
+					objects[#objects + 1] = {
+						model = model,
+						part = part,
+						event = event,
+						reward = reward,
+						tier = config.tier,
+					}
+				end
 			end
 		end
 	end
@@ -206,8 +210,9 @@ local function isPromptTaken(object)
 end
 
 -- Tier 1 (ATMs, slot machines, safes, diamond boxes, TVs) runs before the
--- cash registers. Within a tier the higher payout wins, then the nearest
--- object. The list is re-scanned every step so a reset object can rejoin.
+-- cash registers (tier 2, only present when minPromptReward is lowered).
+-- Within a tier the higher payout wins, then the nearest object. The list is
+-- re-scanned every step so a reset object can rejoin.
 local function bestPromptObject(root, objects, used)
 	if not root then
 		return nil
@@ -544,22 +549,28 @@ local function runCashSweep(core, settings)
 
 	if stats and collected > 0 then
 		-- The HUD can lag behind the server by a moment; prefer the real cash
-		-- delta and fall back to the pickups' advertised rewards.
-		task.wait(1)
-		stats:updateCash()
-		local earned = 0
-		local cashAfter = stats:getCash()
-		if cashBefore and cashAfter and cashAfter > cashBefore then
-			earned = cashAfter - cashBefore
-		else
-			earned = expected
-		end
-		stats:recordEvent(string.format(
-			"Mini heists: %d pickup%s (+%s)",
-			collected,
-			collected == 1 and "" or "s",
-			"$" .. core.shared.formatNumber(earned)
-		))
+		-- delta and fall back to the pickups' advertised rewards. Run it in
+		-- the background so the 1s settle does not delay the prompt sweep.
+		local collectedCount = collected
+		local expectedReward = expected
+		local cashAtStart = cashBefore
+		task.spawn(function()
+			task.wait(1)
+			stats:updateCash()
+			local earned = 0
+			local cashAfter = stats:getCash()
+			if cashAtStart and cashAfter and cashAfter > cashAtStart then
+				earned = cashAfter - cashAtStart
+			else
+				earned = expectedReward
+			end
+			stats:recordEvent(string.format(
+				"Mini heists: %d pickup%s (+%s)",
+				collectedCount,
+				collectedCount == 1 and "" or "s",
+				"$" .. core.shared.formatNumber(earned)
+			))
+		end)
 	end
 
 	if aborted then
@@ -734,21 +745,27 @@ local function runPromptSweep(core, settings)
 	if stats and collected > 0 then
 		-- Match the cash sweep: prefer the real balance delta so VIP or other
 		-- payout multipliers are included, then fall back to the listed value.
-		task.wait(1)
-		stats:updateCash()
-		local earned = 0
-		local cashAfter = stats:getCash()
-		if cashBefore and cashAfter and cashAfter > cashBefore then
-			earned = cashAfter - cashBefore
-		else
-			earned = expected
-		end
-		stats:recordEvent(string.format(
-			"Prompt mini heists: %d object%s (+%s)",
-			collected,
-			collected == 1 and "" or "s",
-			"$" .. core.shared.formatNumber(earned)
-		))
+		-- Run it in the background so the 1s settle does not delay Jewelry.
+		local collectedCount = collected
+		local expectedReward = expected
+		local cashAtStart = cashBefore
+		task.spawn(function()
+			task.wait(1)
+			stats:updateCash()
+			local earned = 0
+			local cashAfter = stats:getCash()
+			if cashAtStart and cashAfter and cashAfter > cashAtStart then
+				earned = cashAfter - cashAtStart
+			else
+				earned = expectedReward
+			end
+			stats:recordEvent(string.format(
+				"Prompt mini heists: %d object%s (+%s)",
+				collectedCount,
+				collectedCount == 1 and "" or "s",
+				"$" .. core.shared.formatNumber(earned)
+			))
+		end)
 	end
 
 	if aborted then
