@@ -364,8 +364,11 @@ local function farm(core, isLocked)
 	end
 
 	local movement = core.settings.movement
-	local maxFarmSeconds = core.settings.timing.jewelryMaxFarmSeconds
-		or core.settings.timing.maxFarmSeconds
+	local timing = core.settings.timing
+	local farmLimit = core:getFarmTimeLimit(
+		"Jewelry",
+		timing.jewelryMaxFarmSeconds or timing.maxFarmSeconds
+	)
 	local deepSweepAfter = math.max(1, math.floor(movement.jewelryDeepSweepAfter or 2))
 	local debug = getgenv().MadCityAutoRobberDebugJewelry
 	local start = os.clock()
@@ -404,8 +407,18 @@ local function farm(core, isLocked)
 		end
 
 		local elapsed = os.clock() - start
-		if maxFarmSeconds and elapsed >= maxFarmSeconds then
-			warn("Reached max farm time before hitting " .. Jewelry.targetCash)
+		if farmLimit and elapsed >= farmLimit then
+			warn(string.format(
+				"Reached Jewelry farm limit (%ss) before hitting %s - collecting partial bag",
+				tostring(farmLimit),
+				Jewelry.targetCash
+			))
+			if core.stats then
+				core.stats:recordEvent(string.format(
+					"Jewelry farm limit reached (%ss, skipped)",
+					tostring(farmLimit)
+				))
+			end
 			break
 		end
 

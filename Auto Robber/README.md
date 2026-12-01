@@ -153,10 +153,15 @@ Two timers keep depleted servers from wasting a full farm cycle:
 - `bagAppearTimeout` (10s): if the bag has not grown at all, the robbery is
   still on the server's loot cooldown, so it is skipped and the next robbery
   starts.
-- `maxFarmSeconds` (120s, Jewelry 180s): the hard cap on any single farm.
+- `heistTimeLimits`: the per-heist farm caps. Jewelry normally fills in about
+  10s and caps at 13s; Club, Bank, Casino, and Ship average 38-41s and cap at
+  50s. A heist that hits its cap stops farming, logs a skip, and queues the
+  partial bag through the normal `collect` path. `maxFarmSeconds` (120s) and
+  `jewelryMaxFarmSeconds` (180s) remain as absolute fallbacks.
 
 Skips are recorded in the event log, for example
-`No loot at Club (cooldown, skipped)`.
+`No loot at Club (cooldown, skipped)` or
+`Club farm limit reached (50s, skipped)`.
 
 ## Cycle
 
@@ -344,7 +349,9 @@ Only one prompt pass runs per server visit, because `Main.lua` rejoins after
 the cycle. Higher-paying objects run first. Slot machines only reset when
 `ReplicatedStorage.HeistStatus.Casino.Locked` becomes `false`, not on a timer.
 Settings live in `Shared.settings.miniHeists` (`promptEnabled`, `promptHold`,
-`promptAttempts`, `minPromptReward`).
+`promptAttempts`, `minPromptReward`, `debug`). Set `debug = true` to print one
+`[mini]` console line per cash station and prompt object with its duration,
+position, and result; the default is off.
 
 ## Teleport lock
 
@@ -360,7 +367,7 @@ never blocked:
 
 - `movement.teleportLockTime` (0.6s) — how long the target is re-applied.
 - `core:holdPosition(cframe)` extends the same lock for the whole farm
-  (`maxFarmSeconds`); Bank, Club, Ship, and Casino use it so the bag keeps
+  (`heistTimeLimits`); Bank, Club, Ship, and Casino use it so the bag keeps
   filling.
 - The collect base teleport holds `settings.finalCFrame` for the collect wait
   plus 0.25s, and the idle loop refreshes the same lock every tick.
@@ -423,10 +430,12 @@ only used when the vent trigger/prompt is missing.
 
 When every box is broken, the farm does not stop: it waits 0.1s per scan and
 resumes the stations as soon as the store restocks. The round is collected
-only at the full `$10000` target; `jewelryMaxFarmSeconds` (180s) is the safety
-cap. The event log reports `Jewelry: boxes empty, waiting for restock`,
-`Jewelry: boxes restocked, resuming`, and `Jewelry: stations stalled, deep
-sweep` when those paths run.
+only at the full `$10000` target; the named `heistTimeLimits.Jewelry` cap
+(13s) stops a slow round and queues the partial bag, while
+`jewelryMaxFarmSeconds` (180s) is the absolute fallback. The event log reports
+`Jewelry: boxes empty, waiting for restock`,
+`Jewelry: boxes restocked, resuming`, `Jewelry: stations stalled, deep sweep`,
+and `Jewelry farm limit reached (13s, skipped)` when those paths run.
 
 ## Stats
 

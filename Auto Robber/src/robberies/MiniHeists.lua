@@ -388,6 +388,10 @@ local function runCashSweep(core, settings)
 		return true
 	end
 
+	local debug = settings.debug == true
+	local sweepStartedAt = os.clock()
+	local initialCount = #pickups
+
 	local stats = core.stats
 	local cashBefore
 	if stats then
@@ -440,6 +444,7 @@ local function runCashSweep(core, settings)
 		-- Cash pickups have no hold, so every Event fired within 30 studs is
 		-- accepted independently. Pick one station that covers the anchor and
 		-- as many nearby pickups as possible, then fire the whole group.
+		local groupStartedAt = os.clock()
 		local group
 		local targetCFrame
 		local distance = (pickup.part.Position - root.Position).Magnitude
@@ -480,6 +485,11 @@ local function runCashSweep(core, settings)
 
 		for _, member in ipairs(group) do
 			used[member.model] = true
+		end
+
+		local groupExpected = 0
+		for _, member in ipairs(group) do
+			groupExpected += member.reward
 		end
 
 		-- Fire the whole group, then poll the "Nope" markers together. The
@@ -536,16 +546,40 @@ local function runCashSweep(core, settings)
 			pending = stillPending
 		end
 
+		local groupTaken = 0
 		for _, member in ipairs(group) do
 			if isTaken(member.model) then
 				collected += 1
 				expected += member.reward
+				groupTaken += 1
 			end
+		end
+
+		if debug then
+			print(string.format(
+				"[mini] cash %d/%d $%d at %.0f,%.0f,%.0f took %.2fs",
+				groupTaken,
+				#group,
+				groupExpected,
+				targetCFrame.Position.X,
+				targetCFrame.Position.Y,
+				targetCFrame.Position.Z,
+				os.clock() - groupStartedAt
+			))
 		end
 	end
 
 	core:stopNoclip(noclipConnection)
 	core:setStep("Mini heists done (" .. collected .. " collected)")
+
+	if debug then
+		print(string.format(
+			"[mini] cash sweep done: %d/%d pickups in %.1fs",
+			collected,
+			initialCount,
+			os.clock() - sweepStartedAt
+		))
+	end
 
 	if stats and collected > 0 then
 		-- The HUD can lag behind the server by a moment; prefer the real cash
@@ -617,6 +651,10 @@ local function runPromptSweep(core, settings)
 		cashBefore = stats:getCash()
 	end
 
+	local debug = settings.debug == true
+	local sweepStartedAt = os.clock()
+	local initialCount = #objects
+
 	local preFireDelay = settings.preFireDelay or core:getBaseWait()
 	local holdTime = math.clamp(settings.promptHold or PROMPT_HOLD, PROMPT_HOLD, 10)
 	local confirmTimeout = math.max(settings.confirmTimeout or 0.35, core:getBaseWait())
@@ -669,7 +707,11 @@ local function runPromptSweep(core, settings)
 		-- The guard only ever holds one prompt, so there is nothing to gain
 		-- from standing between two objects. Teleport straight above this
 		-- one, wait for the position to replicate, then hold.
-		local targetCFrame = CFrame.new(object.part.Position + Vector3.new(0, tpHeight, 0))
+		local objectStartedAt = os.clock()
+		local objectName = object.model.Name
+		local objectReward = object.reward
+		local objectPosition = object.part.Position
+		local targetCFrame = CFrame.new(objectPosition + Vector3.new(0, tpHeight, 0))
 		character:PivotTo(targetCFrame)
 		core:enforcePosition(
 			targetCFrame,
@@ -737,10 +779,32 @@ local function runPromptSweep(core, settings)
 			collected += 1
 			expected += object.reward
 		end
+
+		if debug then
+			print(string.format(
+				"[mini] prompt %s $%d at %.0f,%.0f,%.0f took %.2fs taken=%s",
+				objectName,
+				objectReward,
+				objectPosition.X,
+				objectPosition.Y,
+				objectPosition.Z,
+				os.clock() - objectStartedAt,
+				tostring(taken)
+			))
+		end
 	end
 
 	core:stopNoclip(noclipConnection)
 	core:setStep("Prompt mini heists done (" .. collected .. " collected)")
+
+	if debug then
+		print(string.format(
+			"[mini] prompt sweep done: %d/%d objects in %.1fs",
+			collected,
+			initialCount,
+			os.clock() - sweepStartedAt
+		))
+	end
 
 	if stats and collected > 0 then
 		-- Match the cash sweep: prefer the real balance delta so VIP or other

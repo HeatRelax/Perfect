@@ -86,7 +86,7 @@ local function farm(core, isLocked)
 	end
 
 	local movement = core.settings.movement
-	local maxFarmSeconds = core.settings.timing.maxFarmSeconds
+	local farmLimit = core:getFarmTimeLimit("Casino")
 
 	fireLevers(events, movement.firesPerLever)
 
@@ -134,8 +134,17 @@ local function farm(core, isLocked)
 			nextFire = os.clock() + core.settings.timing.leverRefire
 		end
 
-		if maxFarmSeconds and (os.clock() - start) >= maxFarmSeconds then
-			warn("Reached max farm time while waiting for " .. Casino.targetCash)
+		if farmLimit and (os.clock() - start) >= farmLimit then
+			warn(string.format(
+				"Reached Casino farm limit (%ss) - collecting partial bag",
+				tostring(farmLimit)
+			))
+			if core.stats then
+				core.stats:recordEvent(string.format(
+					"Casino farm limit reached (%ss, skipped)",
+					tostring(farmLimit)
+				))
+			end
 			break
 		end
 

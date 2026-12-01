@@ -583,6 +583,20 @@ function Core:getCollectWait()
 	return self:getPing() + (timing.collectWaitBuffer or 0.3)
 end
 
+-- Per-heist farm cap. The global maxFarmSeconds (or the caller's fallback)
+-- remains the absolute safety cap; a named limit can only make it stricter.
+-- Unknown names keep the fallback, so a new heist still has a cap.
+function Core:getFarmTimeLimit(name, fallback)
+	local timing = self.settings.timing or {}
+	local limit = fallback or timing.maxFarmSeconds
+	local limits = timing.heistTimeLimits
+	local named = name and limits and tonumber(limits[name])
+	if named and named > 0 and (not limit or named < limit) then
+		limit = named
+	end
+	return limit
+end
+
 function Core:getInstancePosition(instance)
 	return self.shared.getInstancePosition(instance)
 end
@@ -2444,6 +2458,7 @@ function Core:runCashLoop(targetText, isLocked, name, baseTargetText, options)
 	local display = name or targetText
 	local start = os.clock()
 	local appearTimeout = self.settings.timing.bagAppearTimeout
+	local farmLimit = self:getFarmTimeLimit(display)
 	while not self.stopped and not self.state.aborted and not self:hasCash(targetText) do
 		-- Optional caller watcher (for example the Ship departure monitor).
 		-- Stop the farm as soon as it reports the heist can no longer pay.
@@ -2477,11 +2492,18 @@ function Core:runCashLoop(targetText, isLocked, name, baseTargetText, options)
 			return "timeout"
 		end
 
-		local maxFarmSeconds = self.settings.timing.maxFarmSeconds
-		if maxFarmSeconds and (os.clock() - start) >= maxFarmSeconds then
-			warn("Reached max farm time while waiting for " .. display)
+		if farmLimit and (os.clock() - start) >= farmLimit then
+			warn(string.format(
+				"Reached %s farm limit (%ss) - collecting partial bag",
+				display,
+				tostring(farmLimit)
+			))
 			if self.stats then
-				self.stats:recordEvent("Farm timeout while waiting for " .. display)
+				self.stats:recordEvent(string.format(
+					"%s farm limit reached (%ss, skipped)",
+					display,
+					tostring(farmLimit)
+				))
 			end
 			return "timeout"
 		end

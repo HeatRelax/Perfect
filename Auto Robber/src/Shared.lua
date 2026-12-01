@@ -103,6 +103,11 @@ Shared.settings = {
 		-- registers (and anything cheaper); set to 500 to restore them, or
 		-- 0 to sweep every entry in PROMPT_OBJECTS.
 		minPromptReward = 1000,
+
+		-- Print one console line per cash station and prompt object with its
+		-- duration, position, and result. Use this to check whether a slow
+		-- house object is worth its hold; it is off for normal runs.
+		debug = true,
 	},
 
 	-- Heist loot stays in the bag until it is banked at the criminal base.
@@ -134,8 +139,22 @@ Shared.settings = {
 		baseCapTimeout = 2,
 		maxFarmSeconds = 120,
 
+		-- Per-heist farm caps. A heist that has not filled its bag by this
+		-- many seconds is stopped and its partial loot is queued. Jewelry
+		-- normally fills in about 10s; the other heists average 38-41s, so
+		-- 50s leaves a small margin without sitting on a stalled round.
+		-- maxFarmSeconds stays as the absolute fallback for unknown names.
+		heistTimeLimits = {
+			Jewelry = 13,
+			Club = 50,
+			Bank = 50,
+			Casino = 50,
+			Ship = 50,
+		},
+
 		-- Jewelry waits through restock gaps until the bag reaches the full
-		-- target, so it gets a longer safety cap than the other heists.
+		-- target, so it gets a longer absolute safety cap than the others.
+		-- The named Jewelry limit above is what normally applies.
 		jewelryMaxFarmSeconds = 180,
 
 		-- Base wait = live ping + buffer, clamped to these bounds. The
