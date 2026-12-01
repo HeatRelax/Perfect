@@ -461,6 +461,12 @@ noclip is enabled only for the glide. At each station it fires every live
 `JewelBox` three times. The per-box deep sweep is disabled
 (`jewelryDeepSweep = false`), so no extra position is visited.
 
+If a start-of-heist station is farther than `jewelryFarPivotDistance` (120
+studs), the character snaps straight to it instead of tweening across the map
+at 30 studs/s. This covers the case where the travel respawn landing is
+corrected back to the Prisoners spawn; the in-store moves between the three
+stations still use the slow tween.
+
 Settings live in `Shared.settings.movement`:
 
 - `jewelryPasses` (3) — volleys fired from each station.
@@ -471,6 +477,8 @@ Settings live in `Shared.settings.movement`:
 - `jewelryTweenStyle` (`Sine`) / `jewelryTweenDirection` (`InOut`) — easing.
 - `jewelryTweenArcScale` (0.08) / `jewelryTweenArcMax` (6) — gentle vertical
   arc, capped at 6 studs.
+- `jewelryFarPivotDistance` (120) — snap to a station farther than this instead
+  of tweening to it.
 - `jewelryDeepSweep` (false) — keep the route to the three stations only.
 
 The character's position is locked through each station's settle and volleys,

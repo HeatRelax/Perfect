@@ -92,6 +92,11 @@ Shared.settings = {
 		jewelryTweenArcScale = 0.08,
 		jewelryTweenArcMax = 6,
 
+		-- If the travel landing was corrected and the character starts far
+		-- from the store, snap to the station instead of tweening across the
+		-- map at 30 studs/s. The three in-store stations stay tweened.
+		jewelryFarPivotDistance = 120,
+
 		-- The request is the three predefined stations only. Keep the
 		-- per-box deep sweep disabled so no extra position is visited.
 		jewelryDeepSweep = false,

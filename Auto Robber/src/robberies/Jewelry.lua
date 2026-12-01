@@ -111,17 +111,31 @@ local function sweepStation(core, isLocked, remote, folder, station, label)
 	local interval = math.max(0, movement.jewelryVolleyInterval or 0.1)
 	local target = CFrame.new(station)
 
-	-- Release the previous station's lock before the glide; it would otherwise
-	-- fight the tween on RunService.Stepped.
-	core:releasePosition()
-	if not core:tweenTo(station, movement.jewelryTweenSpeed or 30, isLocked, {
-		style = movement.jewelryTweenStyle or "Sine",
-		direction = movement.jewelryTweenDirection or "InOut",
-		arcScale = movement.jewelryTweenArcScale or 0.08,
-		arcMax = movement.jewelryTweenArcMax or 6,
-		noclip = true,
-	}) then
-		return false
+	-- A failed travel landing can leave the character at the spawn. Tweening
+	-- across the map at 30 studs/s takes minutes and the server corrects it,
+	-- so snap to the first station instead and let the position lock hold it.
+	local root = core:getRoot()
+	local startPosition = root and root.Position
+	local far = startPosition
+		and (station - startPosition).Magnitude > (movement.jewelryFarPivotDistance or 120)
+	if far then
+		core:releasePosition()
+		if not core:pivot(target, isLocked, label) then
+			return false
+		end
+	else
+		-- Release the previous station's lock before the glide; it would
+		-- otherwise fight the tween on RunService.Stepped.
+		core:releasePosition()
+		if not core:tweenTo(station, movement.jewelryTweenSpeed or 30, isLocked, {
+			style = movement.jewelryTweenStyle or "Sine",
+			direction = movement.jewelryTweenDirection or "InOut",
+			arcScale = movement.jewelryTweenArcScale or 0.08,
+			arcMax = movement.jewelryTweenArcMax or 6,
+			noclip = true,
+		}) then
+			return false
+		end
 	end
 	core:enforcePosition(target, waitTime + passes * interval + 0.2)
 
