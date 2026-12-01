@@ -104,12 +104,29 @@ end
 -- arc, let the position replicate, then fire every live box `jewelryPasses`
 -- times. The position lock stays active through the settle and the volleys so
 -- server position correction cannot drag the character away.
-local function sweepStation(core, isLocked, remote, folder, station, label)
+--
+-- options.placementOnly marks the very first approach to the boxes. That pass
+-- uses the SetTeam("Prisoners") respawn race and fires nothing: the normal
+-- tween gets pulled back to the store front by server correction, while the
+-- respawn frame-spam sticks. The duplicate first station fires normally on
+-- the next visit, so no box is skipped.
+local function sweepStation(core, isLocked, remote, folder, station, label, options)
 	local movement = core.settings.movement
 	local waitTime = math.max(core:getBaseWait(), movement.jewelryStationWait or 0.2)
 	local passes = math.max(1, math.floor(movement.jewelryPasses or 3))
 	local interval = math.max(0, movement.jewelryVolleyInterval or 0.1)
 	local target = CFrame.new(station)
+	local placementOnly = type(options) == "table" and options.placementOnly == true
+
+	if placementOnly and core:respawnTeleport(station, label, isLocked, {
+		landingHold = movement.respawnLandingHold or 0.8,
+	}) then
+		core:enforcePosition(target, waitTime + 0.2)
+		if core.stats then
+			core.stats:recordEvent("Jewelry: first station respawn placement (no fire)")
+		end
+		return true
+	end
 
 	-- A failed travel landing can leave the character at the spawn. Tweening
 	-- across the map at 30 studs/s takes minutes and the server corrects it,
@@ -141,6 +158,12 @@ local function sweepStation(core, isLocked, remote, folder, station, label)
 
 	if not core:waitGuarded(waitTime, isLocked) then
 		return false
+	end
+
+	-- The placement pass is done once the character is standing on the
+	-- station; box firing starts on the next visit.
+	if placementOnly then
+		return true
 	end
 
 	for pass = 1, passes do
@@ -475,7 +498,13 @@ local function farm(core, isLocked)
 
 		cycle += 1
 		for index, station in ipairs(STATIONS) do
-			if not sweepStation(core, isLocked, remote, folder, station, label) then
+			-- The very first box approach is a respawn placement with no box
+			-- events. STATIONS repeats the first point, so that second visit
+			-- immediately runs the normal firing pass from the same spot.
+			local options = (cycle == 1 and index == 1)
+				and { placementOnly = true }
+				or nil
+			if not sweepStation(core, isLocked, remote, folder, station, label, options) then
 				return finish(false)
 			end
 

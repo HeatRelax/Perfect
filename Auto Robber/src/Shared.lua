@@ -244,6 +244,16 @@ Shared.settings = {
 		-- After a bank, wait for the bag HUD to clear before allowing the
 		-- next respawn. A stale bag must never be mistaken for an empty one.
 		bagEmptyTimeout = 1.2,
+
+		-- Banking retries. The server can miss the base landing when a heist
+		-- ends mid-station, and the bag HUD can stay visible with the old
+		-- amount after the wallet has already been paid. Each attempt re-spams
+		-- the base, waits this long for the bag/wallet to agree, then the next
+		-- attempt steps off the pad and back so an entry-triggered bank runs.
+		bankSettleTimeout = 3,
+		bankAttempts = 3,
+		bankBounceOffset = 16,
+		bankBouncePause = 0.15,
 	},
 
 	idle = {

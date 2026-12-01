@@ -99,6 +99,22 @@ The collect/bank teleport is the same 50-frame position spam at
 `settings.finalCFrame` (2023, 26, 424), but without `SetTeam`, so banking never
 respawns the character or destroys the bag.
 
+The Jewelry farm's very first approach to the boxes is the one exception: it
+uses the `SetTeam("Prisoners")` respawn race, because a normal in-store entry
+gets pulled back to the store front by server correction. That placement pass
+fires no box events; `STATIONS` repeats the first point, so the next visit
+immediately runs the normal firing pass from the same spot. If queued loot
+blocks the respawn, it falls back to a no-fire pivot/tween placement.
+
+Banking is confirmed by either signal: the live bag HUD clearing, or the wallet
+crediting this bank's expected payout. The bag HUD can stay visible with the
+old amount long after the wallet was paid, so `flushCollect` and `collect` make
+up to `timing.bankAttempts` (3) attempts: re-spam the base, poll for
+`bankSettleTimeout` (3s), then for the retries step `bankBounceOffset` (16)
+studs off the pad and back so an entry-triggered bank runs again. The Main
+failure and final-collect loops keep retrying at the base instead of ending
+the cycle with loot still queued.
+
 Robbery cash targets. VIP is detected from gamepass `1999880424`; owners earn
 double and use the doubled target, while everyone else stops at the base
 payout the game actually grants:
@@ -197,7 +213,9 @@ checks `core:hasLootToLose()` (queued total plus the live bag) before using the
 respawn race. If anything is still in the bag, it banks first; if banking
 fails, it falls back to the normal teleport instead of risking the loot.
 `core:flushCollect` and `core:collect` both refuse to clear the queue until
-`core:waitForBagEmpty()` confirms the bag HUD is empty.
+the bank is confirmed: `core:waitForBank()` accepts either an empty bag HUD or
+a wallet increase matching the expected payout, so a lagging bag HUD or a
+missed pad landing cannot strand the cycle.
 
 The mini-heist sweeps use the same respawn race on every teleport, not just
 the first. Their pickups are not turned in, so the sweep skips the bank trip;
@@ -437,8 +455,13 @@ a late payout packet cannot be skipped. The collect teleport is the 50-frame
 position spam at `settings.finalCFrame` (`core:teleportToBase`), followed by
 the position lock through that wait; it does not switch to Prisoners. The
 server pays out when it registers the player at the base. `core:flushCollect`
-uses the same wait, then `core:waitForBagEmpty()` confirms the bag is empty
-before clearing the queue.
+uses the same wait, then `core:waitForBank()` accepts either an empty bag HUD
+or a matching wallet increase before clearing the queue. A stale bag HUD that
+never clears gets up to `timing.bankAttempts` (3) tries: the first re-spams the
+base, and later tries step `bankBounceOffset` (16) studs off the pad and back
+so an entry-triggered bank can run again. `timing.bankSettleTimeout` (3s) is
+the per-attempt poll window; `timing.bankBouncePause` (0.15s) is the pause
+between leaving and re-entering the pad.
 
 Per-heist stats use the increase of the total cash HUD across the collect
 wait, capped at the heist's maximum; a fresh bag already sitting at that
@@ -456,11 +479,15 @@ levers refire every 0.5s, and Jewelry volleys every 0.1s.
 ## Jewelry box farm
 
 Jewelry uses exactly the three requested station visits, in this order:
-`(-83, 31, 823)`, the same station again, then `(-134, 26, 827)`. The character
-glides between them with a sine in/out tween at 30 studs/s and a shallow arc;
-noclip is enabled only for the glide. At each station it fires every live
-`JewelBox` three times. The per-box deep sweep is disabled
-(`jewelryDeepSweep = false`), so no extra position is visited.
+`(-83, 31, 823)`, the same station again, then `(-134, 26, 827)`. The very
+first approach to the boxes uses the `SetTeam("Prisoners")` respawn race and
+fires nothing: it only places the character, so server correction cannot pull
+it back to the store front. Because the first point is repeated, the second
+visit immediately runs the normal firing pass from the same spot. Later
+approaches and the in-store moves glide with a sine in/out tween at 30 studs/s
+and a shallow arc; noclip is enabled only for the glide. At each firing
+station it fires every live `JewelBox` three times. The per-box deep sweep is
+disabled (`jewelryDeepSweep = false`), so no extra position is visited.
 
 If a start-of-heist station is farther than `jewelryFarPivotDistance` (120
 studs), the character snaps straight to it instead of tweening across the map
@@ -493,7 +520,8 @@ only at the full `$10000` target; the named `heistTimeLimits.Jewelry` cap
 (13s) stops a slow round and banks the partial bag immediately, while
 `jewelryMaxFarmSeconds` (180s) is the absolute fallback. The event log reports
 `Jewelry: boxes empty, waiting for restock`,
-`Jewelry: boxes restocked, resuming`, and
+`Jewelry: boxes restocked, resuming`,
+`Jewelry: first station respawn placement (no fire)`, and
 `Jewelry farm limit reached (13s, skipped)` when those paths run.
 
 ## Stats

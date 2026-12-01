@@ -343,6 +343,99 @@ function Core:waitForBagEmpty(timeout)
 	return bagValue == nil or bagValue <= 0
 end
 
+-- True once the bank is confirmed. The live bag is authoritative when it
+-- clears, but the HUD can stay visible with the old amount long after the
+-- wallet was paid, so a matching cash increase also counts. `expected` is the
+-- amount this bank should pay; pass 0 to check the bag only.
+function Core:isBanked(cashBefore, expected)
+	local bagValue = self:getBagValue()
+	if bagValue == nil or bagValue <= 0 then
+		return true
+	end
+
+	if expected and expected > 0 and cashBefore and cashBefore > 0 and self.stats then
+		self.stats:updateCash()
+		local paid = self.stats:getCash() - cashBefore
+		-- Allow a small shortfall for a bag cap or a rounded HUD, but never
+		-- treat a partial payout as confirmation of the whole bank.
+		local needed = math.max(expected - 50, expected * 0.95)
+		if paid > 0 and paid >= needed then
+			return true
+		end
+	end
+
+	return false
+end
+
+-- Poll both bank signals for a few seconds instead of trusting a single
+-- frame. A payout packet and its HUD updates are not guaranteed to arrive
+-- inside the collect wait.
+function Core:waitForBank(cashBefore, expected, timeout)
+	local deadline = os.clock() + (timeout
+		or self.settings.timing.bankSettleTimeout
+		or 3)
+	repeat
+		if self:isBanked(cashBefore, expected) then
+			return true
+		end
+		task.wait(0.05)
+	until os.clock() >= deadline
+	return self:isBanked(cashBefore, expected)
+end
+
+-- One bank attempt. Writes the base position, waits for the payout, and
+-- reports whether the loot is confirmed gone. `bounce` first steps a short
+-- distance off the pad so a bank trigger that only runs on entry can fire
+-- again. `queued` marks the deferred-collect path, where clearing the local
+-- queue after an idle-at-base also means the money is safe.
+function Core:attemptBank(expected, cashBefore, options)
+	options = options or {}
+	if self.stopped or self.state.aborted then
+		return false
+	end
+
+	if options.bounce then
+		local base = self.settings.finalCFrame
+		local offset = self.settings.timing.bankBounceOffset or 16
+		local away = base.Position + Vector3.new(offset, 0, 0)
+		for _ = 1, 10 do
+			if self.stopped or self.state.aborted then
+				return false
+			end
+			local root = self:getRoot()
+			if root then
+				root.Position = away
+			end
+			task.wait()
+		end
+		task.wait(self.settings.timing.bankBouncePause or 0.15)
+	end
+
+	if not self:teleportToBase(options.label) then
+		return false
+	end
+
+	-- teleportToBase's guard may have idled at the base because another
+	-- player joined; that idle banks the bag and clears the queue.
+	if options.queued and self:getPendingTotal() <= 0 then
+		return true
+	end
+
+	task.wait(self:getCollectWait())
+	self.state.midHeist = false
+
+	if self:isDead() then
+		self:rejoin()
+		return false
+	end
+
+	if options.queued and self:getPendingTotal() <= 0 then
+		return true
+	end
+
+	return self:waitForBank(cashBefore, expected)
+end
+
 function Core:getPendingTotal()
 	return math.max(0, tonumber(self.state.pendingLoot) or 0)
 end
@@ -3027,40 +3120,32 @@ function Core:flushCollect(label)
 
 	local stepLabel = label or ("Collecting $"
 		.. self.shared.formatNumber(pending) .. " loot...")
-	if not self:teleportToBase(stepLabel) then
-		if self.state.aborted then
-			return false
+	local attempts = math.max(1, math.floor(self.settings.timing.bankAttempts or 3))
+	local collected = false
+
+	for attempt = 1, attempts do
+		local attemptLabel = attempt == 1
+			and stepLabel
+			or ("Retrying collect (" .. attempt .. "/" .. attempts .. ")...")
+		collected = self:attemptBank(pending, cashBefore, {
+			label = attemptLabel,
+			bounce = attempt > 1,
+			queued = true,
+		})
+		if collected then
+			break
 		end
-		if self.stats then
-			self.stats:recordEvent("Collect teleport failed ($"
-				.. self.shared.formatNumber(pending) .. " queued)")
+		if self.state.aborted or self.state.rejoining or self:isDead() then
+			break
 		end
-		return false
-	end
-
-	-- teleportToBase's guard may have idled at the base because another
-	-- player joined; that idle banks the bag and clears the queue.
-	if self:getPendingTotal() <= 0 then
-		return true
-	end
-
-	task.wait(self:getCollectWait())
-	self.state.midHeist = false
-
-	if self:isDead() then
-		self:rejoin()
-		return false
-	end
-
-	-- The payout packet and the bag HUD can arrive a frame or two after the
-	-- collect wait. Do not clear the queue until the live bag is empty, or the
-	-- next respawn teleport could destroy money the server has not banked yet.
-	if not self:waitForBagEmpty() and not self.state.aborted and not self:isDead() then
-		if self:teleportToBase("Retrying collect...") then
-			task.wait(self:getCollectWait())
+		-- An idle-at-base may have banked the bag while the attempt waited.
+		if self:getPendingTotal() <= 0 then
+			collected = true
+			break
 		end
 	end
-	if not self:waitForBagEmpty(0.5) then
+
+	if not collected then
 		local bagValue = self:getBagValue() or 0
 		self.state.pendingLoot = math.max(self:getPendingTotal(), bagValue)
 		self.state.pendingKnown = true
@@ -3168,34 +3253,37 @@ function Core:collect(label)
 		cashBefore = self.stats:getCash()
 	end
 
-	if not self:teleportToBase(label) then
-		if self.state.aborted then
-			return false
-		end
-		if self.stats then
-			self.stats:recordRobberyFailure(robberyName, "collect teleport failed")
-		end
-		return false
+	-- What this bank should pay: the earned delta, the known max payout, or
+	-- the live bag value. Used to confirm the payout even when the bag HUD
+	-- stays visible with a stale amount after the wallet was credited.
+	local expected = earnedBefore
+	if maxTarget and maxTarget > 0 and bagFresh and bagValue and bagValue >= maxTarget then
+		expected = maxTarget
+	end
+	if expected <= 0 and bagValue and bagValue > 0 then
+		expected = bagValue
 	end
 
-	-- The server grants the payout once it has seen the player at the base.
-	-- Wait a full round trip plus 300ms so a late packet cannot skip it.
-	task.wait(self:getCollectWait())
-	self.state.midHeist = false
+	local attempts = math.max(1, math.floor(self.settings.timing.bankAttempts or 3))
+	local collected = false
 
-	if self:isDead() then
-		self:rejoin()
-		return false
-	end
-
-	-- Same bag guard as flushCollect: never hand control to the next heist
-	-- until the bank has actually cleared the live bag.
-	if not self:waitForBagEmpty() and not self.state.aborted and not self:isDead() then
-		if self:teleportToBase("Retrying collect...") then
-			task.wait(self:getCollectWait())
+	for attempt = 1, attempts do
+		local attemptLabel = attempt == 1
+			and label
+			or ("Retrying collect (" .. attempt .. "/" .. attempts .. ")...")
+		collected = self:attemptBank(expected, cashBefore, {
+			label = attemptLabel,
+			bounce = attempt > 1,
+		})
+		if collected then
+			break
+		end
+		if self.state.aborted or self.state.rejoining or self:isDead() then
+			break
 		end
 	end
-	if not self:waitForBagEmpty(0.5) then
+
+	if not collected then
 		local remaining = self:getBagValue() or 0
 		self.state.pendingLoot = math.max(self:getPendingTotal(), remaining)
 		self.state.pendingKnown = true

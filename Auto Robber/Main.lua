@@ -208,9 +208,17 @@ local function runRobbery(robbery)
 		return true
 	end
 	-- A real failure ends the cycle. Bank the queued loot when the core is
-	-- still healthy; a death or rejoin would lose it anyway.
+	-- still healthy; a death or rejoin would lose it anyway. Retry a couple of
+	-- times because a heist that ends mid-station can leave the bank pad
+	-- trigger and the bag HUD one packet behind.
 	if not core.stopped and not core.state.rejoining and not core:isDead() then
-		core:flushCollect("Banking queued loot before stopping...")
+		local cleared = core:flushCollect("Banking queued loot before stopping...")
+		local retries = 0
+		while not cleared and retries < 2 and core:guard()
+			and core:getPendingTotal() > 0 do
+			retries += 1
+			cleared = core:flushCollect("Retrying collect...")
+		end
 	end
 	return false
 end
@@ -276,15 +284,26 @@ if not MiniHeists.run(core) then
 end
 
 if core:guard() then
-	local collected = core:flushCollect("Collecting all loot...")
-	local attempts = 1
-	while not collected and attempts < 3 and core:guard()
-		and core:getPendingTotal() > 0 do
+	-- Keep banking until the queue is really empty. Ending the cycle with
+	-- loot still in the bag strands the character idle (and the next rejoin
+	-- would lose the money), so retry at the base instead of giving up after
+	-- a fixed short window.
+	local collected = false
+	local attempts = 0
+	while core:guard() and (not collected or core:getPendingTotal() > 0) do
 		attempts += 1
-		collected = core:flushCollect("Retrying collect...")
+		local label = attempts == 1
+			and "Collecting all loot..."
+			or ("Retrying collect (" .. attempts .. ")...")
+		collected = core:flushCollect(label)
+		if collected or core:getPendingTotal() <= 0 then
+			collected = true
+			break
+		end
+		task.wait(1)
 	end
 	-- Never rejoin with loot still in the bag; the next server would lose it.
-	if core:getPendingTotal() <= 0 and core:guard() then
+	if collected and core:getPendingTotal() <= 0 and core:guard() then
 		core:rejoin("cycle")
 	end
 end
