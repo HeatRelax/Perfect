@@ -57,6 +57,13 @@ Shared.settings = {
 		boxYOffset = -6,
 		firesPerLever = 1,
 
+		-- Position lock: only re-write the CFrame when the character drifted
+		-- more than positionLockThreshold studs, at most once per
+		-- positionLockWriteInterval. Per-frame writes trigger the server's
+		-- anti-cheat rubber-band.
+		positionLockThreshold = 4,
+		positionLockWriteInterval = 0.2,
+
 		-- After a teleport, re-apply the target CFrame on RunService.Stepped
 		-- for this many seconds so position correction cannot drag the
 		-- character off the destination.

@@ -2445,6 +2445,10 @@ function Core:enforcePosition(targetCFrame, duration)
 		return
 	end
 
+	local movement = self.settings.movement
+	local threshold = movement.positionLockThreshold or 4
+	local interval = movement.positionLockWriteInterval or 0.2
+
 	self.positionLockConnection = self.services.runService.Stepped:Connect(function()
 		local target = self.positionLockCFrame
 		if self.stopped or not target or os.clock() > self.positionLockUntil then
@@ -2458,9 +2462,21 @@ function Core:enforcePosition(targetCFrame, duration)
 			return
 		end
 
-		character:PivotTo(target)
+		-- Keep the character still, but only re-write the CFrame when it has
+		-- actually drifted and at a limited rate. Writing the same CFrame every
+		-- frame makes the server's anti-cheat rubber-band the character back,
+		-- which shows up as endless tpback pairs.
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
+		if (root.Position - target.Position).Magnitude <= threshold then
+			return
+		end
+		local now = os.clock()
+		if now - (self.positionLockLastWrite or 0) < interval then
+			return
+		end
+		self.positionLockLastWrite = now
+		character:PivotTo(target)
 	end)
 end
 
@@ -2471,6 +2487,7 @@ function Core:releasePosition()
 	end
 	self.positionLockCFrame = nil
 	self.positionLockUntil = 0
+	self.positionLockLastWrite = nil
 end
 
 -- Pin the character to the heist's payout spot. Bank, Casino, and Club fill

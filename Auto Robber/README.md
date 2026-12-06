@@ -468,13 +468,21 @@ the ping plus 0.2s after `SetTeam("Prisoners")`. The bank teleport writes
 without a team switch. Every other teleport (vent, farm spots, fallback
 travel, mini-heist moves) still registers its target with
 `core:enforcePosition(targetCFrame)`. While the lock is active, a
-`RunService.Stepped` connection re-applies that CFrame and zeroes the root's
-linear and angular velocity every physics step.
+`RunService.Stepped` connection zeroes the root's linear and angular velocity
+every physics step, and re-writes the CFrame only when the character drifted
+more than `movement.positionLockThreshold` (4 studs), at most once per
+`movement.positionLockWriteInterval` (0.2s). Writing the same CFrame every
+frame makes the server's anti-cheat rubber-band the character back, which
+shows up as endless tpback pairs.
 
 The lock is timed rather than indefinite, so later movement and teleports are
 never blocked:
 
 - `movement.teleportLockTime` (0.6s) — how long the target is re-applied.
+- `movement.positionLockThreshold` (4) — drift in studs before the lock
+  re-writes the CFrame.
+- `movement.positionLockWriteInterval` (0.2s) — minimum time between lock
+  writes.
 - `core:holdPosition(cframe)` extends the same lock for the whole farm
   (`heistTimeLimits`); Bank, Club, Ship, and Casino use it so the bag keeps
   filling.
