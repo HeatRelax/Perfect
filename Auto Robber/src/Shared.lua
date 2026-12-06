@@ -77,7 +77,11 @@ Shared.settings = {
 		teleportMethod = "teleporter",
 		teleporterName = "Teleporter1",
 		teleporterSettle = 0.3,
-		teleporterSpamBuffer = 0.1,
+
+		-- 200ms on top of the live ping: the extra round-trip margin keeps the
+		-- position hold through a late server correction so the character
+		-- cannot be pulled back after the spam ends.
+		teleporterSpamBuffer = 0.2,
 		respawnSpamBuffer = 0.2,
 		respawnTeleportFrames = 50,
 		respawnPromoteTimeout = 8,

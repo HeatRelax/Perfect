@@ -88,7 +88,8 @@ Every heist's first teleport uses the landing method selected by
   (`movement.teleporterName`), wait `movement.teleporterSettle` (0.3s) for the
   touch to process, then hold the destination with `CFrame` writes on
   `RunService.Stepped` for the live ping plus `movement.teleporterSpamBuffer`
-  (0.1s).
+  (0.2s). The 200ms margin covers a late server correction, so the character
+  cannot be pulled back after the hold ends.
 - `"respawn"` (deprecated) — call
   `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")` to
   force a fresh respawn, then hold the destination on `RunService.RenderStepped`
@@ -249,7 +250,7 @@ Settings:
   method; `"respawn"` is the deprecated SetTeam race. Both stay implemented.
 - `movement.teleporterName` ("Teleporter1") — the part stepped onto first.
 - `movement.teleporterSettle` (0.3s) — wait after stepping onto the part.
-- `movement.teleporterSpamBuffer` (0.1s) — added to the ping for the Stepped
+- `movement.teleporterSpamBuffer` (0.2s) — added to the ping for the Stepped
   position hold.
 - `movement.respawnSpamBuffer` (0.2s) — added to the ping for the deprecated
   RenderStepped hold.
@@ -447,7 +448,7 @@ The first heist teleport and the collect/bank teleport do not rely on a single
 `PivotTo`. The first teleport uses the method selected by
 `movement.teleportMethod` (see above): the teleporter method holds the
 destination with `CFrame` writes on `RunService.Stepped` for the ping plus
-0.1s, and the deprecated respawn method does the same on `RenderStepped` for
+0.2s, and the deprecated respawn method does the same on `RenderStepped` for
 the ping plus 0.2s after `SetTeam("Prisoners")`. The bank teleport writes
 `HumanoidRootPart.Position` for 50 frames (`movement.baseTeleportFrames`)
 without a team switch. Every other teleport (vent, farm spots, fallback
