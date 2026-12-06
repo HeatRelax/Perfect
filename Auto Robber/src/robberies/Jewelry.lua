@@ -253,62 +253,43 @@ local function deepSweep(core, isLocked, remote, folder, label)
 	return finish(true)
 end
 
-local function enterVent(core, isLocked)
-	if not core:guard(isLocked) then
-		return false
-	end
-
-	-- The travel teleport lock has done its job; release it so the temporary
-	-- vent trigger CFrame is not immediately overwritten.
-	core:releasePosition()
-
-	core:setStep("Entering Jewelry vent...")
+-- Open the store by firing the vent's touch interest and prompt from wherever
+-- the character is. No position writes: teleporting onto the trigger and back
+-- gave the anti-cheat two extra position changes to correct.
+local function fireVent(core)
 	local workspace = core.services.workspace
 	local store = workspace:FindFirstChild("JewelryStore")
 	local vent = store and store:FindFirstChild("JewelryVent")
 	local trigger = vent and vent:FindFirstChild("Trigger")
 	local prompt = core:findPrompt(trigger) or core:findPrompt(vent) or core:findPrompt(store)
-
 	local root = core:getRoot()
-	if trigger and trigger:IsA("BasePart") and root then
-		local previousCFrame = root.CFrame
-		root.CFrame = trigger.CFrame * CFrame.new(0, 0, -2)
-		task.wait(0.05)
+	local fired = false
 
+	if trigger and trigger:IsA("BasePart") and root then
 		local touchInterest = trigger:FindFirstChildOfClass("TouchTransmitter") or trigger:FindFirstChild("TouchInterest")
 		if typeof(firetouchinterest) == "function" then
 			pcall(firetouchinterest, root, trigger, 0)
 			task.wait(0.04)
 			pcall(firetouchinterest, root, trigger, 1)
+			fired = true
 		elseif touchInterest then
-			root.CFrame = trigger.CFrame
-			task.wait(0.05)
+			-- Without firetouchinterest the touch cannot be fired remotely.
+			fired = false
 		end
-
-		if prompt then
-			prompt.HoldDuration = 0
-			prompt:InputHoldBegin()
-			task.wait(0.05)
-			prompt:InputHoldEnd()
-			if typeof(fireproximityprompt) == "function" then
-				pcall(fireproximityprompt, prompt)
-			end
-		end
-
-		root.CFrame = previousCFrame
-		return true, previousCFrame.Position
 	end
 
 	if prompt then
-		local before = root and root.Position
 		prompt.HoldDuration = 0
+		prompt:InputHoldBegin()
+		task.wait(0.05)
+		prompt:InputHoldEnd()
 		if typeof(fireproximityprompt) == "function" then
 			pcall(fireproximityprompt, prompt)
+			fired = true
 		end
-		return true, before
 	end
 
-	return false
+	return fired
 end
 
 local function findVentSound(core)
@@ -387,11 +368,13 @@ local function waitForVentStart(core, isLocked, fromPosition, soundStarted, time
 	return true
 end
 
-local function farm(core, isLocked)
+local function farm(core, isLocked, options)
 	if not core:guardLock(isLocked) then
 		core.state.midHeist = false
 		return false
 	end
+
+	local placed = type(options) == "table" and options.placed == true
 
 	local target = core:getHeistTarget(Jewelry)
 	local label = "Robbing Jewelry (" .. target .. ", base " .. Jewelry.baseTarget .. ")"
@@ -501,20 +484,22 @@ local function farm(core, isLocked)
 
 		cycle += 1
 		for index, station in ipairs(STATIONS) do
-			-- The very first box approach is a respawn placement with no box
-			-- events. STATIONS repeats the first point, so that second visit
-			-- immediately runs the normal firing pass from the same spot.
-			local options = (cycle == 1 and index == 1)
+			-- When the entry already placed the character on the first station
+			-- there is nothing to set up: the first visit fires normally.
+			-- Otherwise the very first approach is a respawn placement with no
+			-- box events. STATIONS repeats the first point, so that second
+			-- visit immediately runs the normal firing pass from the same spot.
+			local stationOptions = (not placed and cycle == 1 and index == 1)
 				and { placementOnly = true }
 				or nil
-			if not sweepStation(core, isLocked, remote, folder, station, label, options) then
+			if not sweepStation(core, isLocked, remote, folder, station, label, stationOptions) then
 				return finish(false)
 			end
 
 			-- The first placement is setup, not farm time: it can spend several
 			-- seconds in the SetTeam respawn and Criminal promotion. Start the
 			-- farm-limit budget after it so the boxes still get the full window.
-			if options and options.placementOnly then
+			if stationOptions and stationOptions.placementOnly then
 				start = os.clock()
 			end
 
@@ -565,7 +550,10 @@ function Jewelry.run(core)
 	local isLocked = core:lockChecker(Jewelry.lockName, Jewelry.lockWhenMissing)
 	local timing = core.settings.timing
 
-	if not core:travel(Jewelry.destination, isLocked, "Teleporting to Jewelry...") then
+	-- Go straight to the first box station. The vent is opened by firing its
+	-- touch interest from here instead of teleporting onto it and back, so the
+	-- anti-cheat only sees one position change for the whole entry.
+	if not core:travel(STATIONS[1], isLocked, "Teleporting to Jewelry...") then
 		return false
 	end
 
@@ -575,30 +563,29 @@ function Jewelry.run(core)
 	local soundStarted, stopSoundWatch = watchVentSound(ventSound)
 
 	core:setNoclip(true)
-	local entered, ventPosition = enterVent(core, isLocked)
-	local vented = false
+	local fired = fireVent(core)
+	core:setNoclip(false)
 
-	if entered then
-		core:setNoclip(false)
-		vented = waitForVentStart(core, isLocked, ventPosition, soundStarted, timing.ventWait)
-	else
-		-- The vent trigger/prompt is missing. Use the friend's direct entry
-		-- CFrame and give the server a second to register the new position.
+	if not fired then
+		-- No remote touch available. Use the friend's direct entry CFrame and
+		-- give the server a second to register the new position.
 		core:setStep("Entering Jewelry...")
 		if core:pivot(ENTRY_CFRAME, isLocked) then
 			core:enforcePosition(ENTRY_CFRAME, 1.2)
-			vented = core:waitGuarded(1, isLocked)
+			core:waitGuarded(1, isLocked)
 		end
-		core:setNoclip(false)
 	end
 
+	-- Wait for the vent-open signal (or the timeout). There is no position to
+	-- compare against: the character is not standing on the trigger.
+	waitForVentStart(core, isLocked, nil, soundStarted, timing.ventWait)
 	stopSoundWatch()
-	if not vented then
-		core.state.midHeist = false
-		return false
-	end
 
-	if not farm(core, isLocked) then
+	-- The vent may have moved the character inside the store. Re-assert the
+	-- station briefly so the farm starts from the right spot.
+	core:enforcePosition(CFrame.new(STATIONS[1]), 1)
+
+	if not farm(core, isLocked, { placed = true }) then
 		return false
 	end
 
