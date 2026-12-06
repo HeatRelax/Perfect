@@ -117,6 +117,7 @@ local function sweepStation(core, isLocked, remote, folder, station, label, opti
 	local interval = math.max(0, movement.jewelryVolleyInterval or 0.1)
 	local target = CFrame.new(station)
 	local placementOnly = type(options) == "table" and options.placementOnly == true
+	local doneCheck = type(options) == "table" and options.doneCheck or nil
 
 	if placementOnly and core:respawnTeleport(station, label, isLocked, {
 		landingHold = movement.respawnLandingHold or 0.8,
@@ -178,6 +179,12 @@ local function sweepStation(core, isLocked, remote, folder, station, label, opti
 		if #boxes > 0 then
 			core:enforcePosition(target, interval + 0.2)
 			fireBoxes(remote, boxes)
+		end
+
+		-- Leave the moment the bag reaches its target: do not finish the
+		-- remaining volleys or glide to the next station.
+		if doneCheck and doneCheck() then
+			return true
 		end
 
 		if pass < passes then
@@ -494,9 +501,12 @@ local function farm(core, isLocked, options)
 			-- Otherwise the very first approach is a respawn placement with no
 			-- box events. STATIONS repeats the first point, so that second
 			-- visit immediately runs the normal firing pass from the same spot.
-			local stationOptions = (not placed and cycle == 1 and index == 1)
-				and { placementOnly = true }
-				or nil
+			local stationOptions = {
+				placementOnly = (not placed and cycle == 1 and index == 1),
+				doneCheck = function()
+					return core:hasCash(target)
+				end,
+			}
 			if not sweepStation(core, isLocked, remote, folder, station, label, stationOptions) then
 				return finish(false)
 			end
@@ -504,7 +514,7 @@ local function farm(core, isLocked, options)
 			-- The first placement is setup, not farm time: it can spend several
 			-- seconds in the SetTeam respawn and Criminal promotion. Start the
 			-- farm-limit budget after it so the boxes still get the full window.
-			if stationOptions and stationOptions.placementOnly then
+			if stationOptions.placementOnly then
 				start = os.clock()
 			end
 
