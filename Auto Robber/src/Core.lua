@@ -636,26 +636,35 @@ function Core:hasCash(targetText)
 	return false
 end
 
--- Mad City VIP (gamepass 1999880424) doubles every main-heist payout. Check
--- ownership once per session and cache it: the target helper runs inside heist
--- loops, and a yielding web call there would add a round trip to every check.
--- A failed lookup is not cached, so the next heist retries it.
+-- Mad City VIP (gamepass 1999880424) doubles every main-heist payout. The
+-- target helper runs inside heist loops, so a yielding web call there would
+-- add a round trip to every check; the answer is cached instead. It expires
+-- after vip.refreshSeconds so a pass bought mid-run is picked up, and the
+-- in-game purchase prompt updates it immediately. A failed lookup is not
+-- cached, so the next heist retries it.
 function Core:hasVIP()
-	if self.state.vipOwned ~= nil then
-		return self.state.vipOwned
-	end
-
 	local vip = self.settings.vip or {}
 	if vip.enabled == false then
-		self.state.vipOwned = false
 		return false
+	end
+	if vip.override ~= nil then
+		return vip.override == true
+	end
+
+	local now = os.clock()
+	local refresh = tonumber(vip.refreshSeconds) or 300
+	if self.state.vipOwned ~= nil and self.state.vipCheckedAt
+		and (now - self.state.vipCheckedAt) < refresh then
+		return self.state.vipOwned
 	end
 
 	local player = self.shared.getPlayer()
 	local marketplace = self.services.marketplaceService
 	if not player or not marketplace then
-		return false
+		return self.state.vipOwned == true
 	end
+
+	self:watchVIPPurchase()
 
 	local gamepassId = tonumber(vip.gamepassId) or 1999880424
 	for attempt = 1, 3 do
@@ -663,8 +672,10 @@ function Core:hasVIP()
 			return marketplace:UserOwnsGamePassAsync(player.UserId, gamepassId)
 		end)
 		if ok then
+			local previous = self.state.vipOwned
 			self.state.vipOwned = owns == true
-			if self.stats then
+			self.state.vipCheckedAt = now
+			if self.stats and previous ~= self.state.vipOwned then
 				self.stats:recordEvent(self.state.vipOwned
 					and "VIP gamepass owned - doubled payout targets"
 					or "VIP gamepass not owned - base payout targets")
@@ -676,9 +687,39 @@ function Core:hasVIP()
 		end
 	end
 
-	-- The lookup failed. Keep it uncached so the next heist retries.
-	warn("VIP gamepass check failed; using base payout targets this round")
-	return false
+	-- The lookup failed. Keep the last known answer (or none) so the next
+	-- heist retries instead of locking in a wrong value.
+	warn("VIP gamepass check failed; using the last known payout targets")
+	return self.state.vipOwned == true
+end
+
+-- A pass bought while the farm runs should apply without waiting for the
+-- cache to expire. Connect once; the rejoin reloads the whole script.
+function Core:watchVIPPurchase()
+	if self.vipPurchaseConnection or not self.services.marketplaceService then
+		return
+	end
+
+	local player = self.shared.getPlayer()
+	local vip = self.settings.vip or {}
+	local gamepassId = tonumber(vip.gamepassId) or 1999880424
+	self.vipPurchaseConnection =
+		self.services.marketplaceService.PromptGamePassPurchaseFinished:Connect(
+			function(who, passId, purchased)
+				if not purchased or who ~= player then
+					return
+				end
+				if tonumber(passId) ~= gamepassId then
+					return
+				end
+				self.state.vipOwned = true
+				self.state.vipCheckedAt = os.clock()
+				if self.stats then
+					self.stats:recordEvent(
+						"VIP gamepass purchased - doubled payout targets")
+				end
+			end
+		)
 end
 
 -- Effective payout target for a robbery. VIP earns base x2, so the target is
@@ -861,12 +902,113 @@ function Core:setTeamToPrisoners()
 	return true
 end
 
--- The first teleport of every heist uses the team-respawn race. SetTeam
--- rebuilds the character, and writing the destination on every frame lands
--- the new character before server correction can pull it back. Main heists
--- require an empty bag because the respawn destroys unbanked loot. Mini
+-- Hold `position` with CFrame writes on every frame for `duration` seconds.
+-- The character is re-read each frame because a team respawn can replace it
+-- while the loop runs. renderStep selects RenderStepped (deprecated respawn
+-- method) instead of the default Stepped (teleporter method).
+function Core:spamCFrame(position, duration, renderStep)
+	local player = self.shared.getPlayer()
+	local runService = self.services.runService
+	local target = CFrame.new(position)
+	local elapsed = 0
+	local connection
+
+	local function update(dt)
+		if self.stopped or self.state.aborted then
+			if connection then
+				connection:Disconnect()
+			end
+			return
+		end
+
+		elapsed += dt or 0
+		local character = player and player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if root then
+			root.CFrame = target
+		end
+
+		if elapsed >= duration and connection then
+			connection:Disconnect()
+		end
+	end
+
+	if renderStep then
+		connection = runService.RenderStepped:Connect(update)
+	else
+		connection = runService.Stepped:Connect(function(_, dt)
+			update(dt)
+		end)
+	end
+
+	-- The connection normally disconnects itself after `duration`. The
+	-- deadline is a safety net for a paused or stalled frame loop.
+	local deadline = os.clock() + duration + 3
+	while connection.Connected and os.clock() < deadline do
+		task.wait()
+	end
+	if connection.Connected then
+		connection:Disconnect()
+	end
+	return not (self.stopped or self.state.aborted)
+end
+
+-- Primary first-teleport method: step onto workspace.Teleporter1, wait for
+-- the touch to process, then hold the destination for one round trip plus a
+-- frame. Mirrors the requested snippet: root.CFrame = Teleporter1.CFrame,
+-- task.wait(0.3), then per-frame CFrame writes on RunService.Stepped.
+function Core:teleporterSpamTeleport(position)
+	local movement = self.settings.movement
+	local teleporterName = movement.teleporterName or "Teleporter1"
+	local teleporter = self.services.workspace:FindFirstChild(teleporterName)
+	local root = self:getRoot()
+	if not teleporter or not teleporter:IsA("BasePart") or not root then
+		warn("workspace." .. teleporterName .. " not found for the teleporter method")
+		return false
+	end
+
+	root.CFrame = teleporter.CFrame
+	-- The teleporter can rebuild the character (team change). Treat that
+	-- window like a deliberate respawn so a transient Died event cannot
+	-- trigger a rejoin.
+	self.state.switchingTeam = true
+	task.wait(movement.teleporterSettle or 0.3)
+	local landed = self:spamCFrame(
+		position,
+		self:getPing() + (movement.teleporterSpamBuffer or 0.1),
+		false
+	)
+	self.state.switchingTeam = false
+	return landed
+end
+
+-- DEPRECATED: set movement.teleportMethod = "respawn" to use this instead.
+-- SetTeam("Prisoners") forces a respawn, then the destination is held on
+-- RenderStepped for one round trip plus a frame while the server rebuilds
+-- the character.
+function Core:respawnSpamTeleport(position)
+	local movement = self.settings.movement
+	self.state.switchingTeam = true
+	if not self:setTeamToPrisoners() then
+		self.state.switchingTeam = false
+		return false
+	end
+
+	local landed = self:spamCFrame(
+		position,
+		self:getPing() + (movement.respawnSpamBuffer or 0.2),
+		true
+	)
+	self.state.switchingTeam = false
+	return landed
+end
+
+-- The first teleport of every heist uses the landing method selected by
+-- movement.teleportMethod. Both methods write the destination on every frame
+-- so the new character lands before server correction can pull it back. Main
+-- heists require an empty bag because a respawn destroys unbanked loot. Mini
 -- heists pass options.ignoreBag = true: their pickups are not turned in, so
--- only a non-zero queued total (main-heist loot) blocks the respawn.
+-- only a non-zero queued total (main-heist loot) blocks the teleport.
 function Core:respawnTeleport(destination, label, isLocked, options)
 	if self.stopped or self.state.aborted then
 		return false
@@ -915,25 +1057,17 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 		math.floor(self.settings.movement.respawnTeleportFrames or 50)
 	)
 
-	self.state.switchingTeam = true
-	if not self:setTeamToPrisoners() then
-		self.state.switchingTeam = false
-		return false
+	-- One setting selects the landing method. "teleporter" is the primary
+	-- method; "respawn" is the deprecated SetTeam race.
+	local method = self.settings.movement.teleportMethod or "teleporter"
+	local landed
+	if method == "respawn" then
+		landed = self:respawnSpamTeleport(position)
+	else
+		landed = self:teleporterSpamTeleport(position)
 	end
-
-	-- Refresh the character every frame: the old character can still be
-	-- present for a frame after InvokeServer returns, and the new one must
-	-- receive the destination as soon as it appears.
-	for _ = 1, frames do
-		if self.stopped or self.state.aborted then
-			break
-		end
-		local character = player.Character
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if root then
-			root.Position = position
-		end
-		task.wait()
+	if not landed then
+		return false
 	end
 
 	-- If the respawn completed after the loop, repeat a short frame-spam
@@ -951,7 +1085,6 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 		end
 	end
 
-	self.state.switchingTeam = false
 	character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	root = character and character:FindFirstChild("HumanoidRootPart")
@@ -1465,6 +1598,12 @@ function Core:stop()
 			self.antiAfkConnection:Disconnect()
 		end)
 		self.antiAfkConnection = nil
+	end
+	if self.vipPurchaseConnection then
+		pcall(function()
+			self.vipPurchaseConnection:Disconnect()
+		end)
+		self.vipPurchaseConnection = nil
 	end
 
 	-- A reload can stop a core while a noclip listener is still running.

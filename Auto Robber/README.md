@@ -81,30 +81,41 @@ Settings live in `Shared.settings.skipIntro`:
 - `enabled` (true) — remove the loadscreen/team menu and restore the HUD.
 - `hudSeconds` (15) — how long to keep re-enabling the HUD after join.
 
-Criminals can no longer be selected directly. Every heist's first teleport
-calls `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")`,
-which forces a fresh respawn, and then writes the destination to
-`HumanoidRootPart.Position` for 50 frames. The server promotes the respawned
-character back to Criminals within about two seconds. Main-heist travel then
-holds the landing for `movement.respawnLandingHold` (0.8s) and re-checks the
-position, re-spamming once if the server pulled the character back; if the
-correction still wins, it reports failure so the caller can fall back to
-normal travel. For main heists the respawn race only runs when the bag is
-empty; `core:travel` banks any leftover loot first and falls back to the
-normal teleport if banking or the respawn fails. Mini heists do not turn their
-pickups in, so they use the respawn race on every teleport and pass
-`ignoreBag = true`; queued main-heist loot still blocks the respawn.
+Every heist's first teleport uses the landing method selected by
+`movement.teleportMethod`:
+
+- `"teleporter"` (default) — set the root to `workspace.Teleporter1`'s CFrame
+  (`movement.teleporterName`), wait `movement.teleporterSettle` (0.3s) for the
+  touch to process, then hold the destination with `CFrame` writes on
+  `RunService.Stepped` for the live ping plus `movement.teleporterSpamBuffer`
+  (0.1s).
+- `"respawn"` (deprecated) — call
+  `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")` to
+  force a fresh respawn, then hold the destination on `RunService.RenderStepped`
+  for the ping plus `movement.respawnSpamBuffer` (0.2s).
+
+Both implementations stay in `Core` (`teleporterSpamTeleport` and
+`respawnSpamTeleport`); switching is a one-line change to `teleportMethod`.
+After either method the server promotes the character back to Criminals within
+about two seconds. Main-heist travel then holds the landing for
+`movement.respawnLandingHold` (0.8s) and re-checks the position, re-spamming
+once if the server pulled the character back; if the correction still wins, it
+reports failure so the caller can fall back to normal travel. For main heists
+the method only runs when the bag is empty; `core:travel` banks any leftover
+loot first and falls back to the normal teleport if banking or the teleport
+fails. Mini heists do not turn their pickups in, so they use it on every
+teleport and pass `ignoreBag = true`; queued main-heist loot still blocks it.
 
 The collect/bank teleport is the same 50-frame position spam at
-`settings.finalCFrame` (2023, 26, 424), but without `SetTeam`, so banking never
-respawns the character or destroys the bag.
+`settings.finalCFrame` (2023, 26, 424), but without a team switch, so banking
+never respawns the character or destroys the bag.
 
 The Jewelry farm's very first approach to the boxes is the one exception: it
-uses the `SetTeam("Prisoners")` respawn race, because a normal in-store entry
-gets pulled back to the store front by server correction. That placement pass
-fires no box events; `STATIONS` repeats the first point, so the next visit
-immediately runs the normal firing pass from the same spot. If queued loot
-blocks the respawn, it falls back to a no-fire pivot/tween placement.
+uses the first-teleport method, because a normal in-store entry gets pulled back
+to the store front by server correction. That placement pass fires no box
+events; `STATIONS` repeats the first point, so the next visit immediately runs
+the normal firing pass from the same spot. If queued loot blocks the teleport,
+it falls back to a no-fire pivot/tween placement.
 
 Banking is confirmed by either signal: the live bag HUD clearing, or the wallet
 crediting this bank's expected payout. The bag HUD can stay visible with the
@@ -128,10 +139,12 @@ payout the game actually grants:
 | Ship | `$4000` (fixed) | `$4000` (fixed) |
 
 The Ship payout is fixed at `$4000`; it is not affected by the VIP bonus.
-VIP ownership is checked once per session with
-`MarketplaceService:UserOwnsGamePassAsync` and cached. If the lookup fails,
-the round uses the base target and the next heist retries the check; a
-non-VIP never waits for money the game will not pay.
+VIP ownership is checked with `MarketplaceService:UserOwnsGamePassAsync` and
+cached for `vip.refreshSeconds` (300s), so a pass bought while farming is picked
+up without a rejoin; a purchase made through the in-game prompt updates the
+cache immediately. If the lookup fails, the last known answer is kept and the
+next heist retries; a non-VIP never waits for money the game will not pay.
+`vip.override` (`nil`) can force the VIP branch on or off for testing.
 
 By default `Shared.settings.skipCasino = true` leaves Casino out of the cycle.
 It pays `$8,000` but takes about 42s on the live server (`~$190/s`), below the
@@ -153,8 +166,8 @@ this round's loot; a drop to another large amount is just a different heist's
 stale bag, so the baseline moves instead.
 
 Deferred mode (`deferCollect = true`) is still available and keeps the old
-queue-everything behavior, but it must not be combined with the respawn race
-unless the bag is empty. The respawn teleport checks the bag itself and banks
+queue-everything behavior, but it must not be combined with the first-teleport
+method unless the bag is empty. The teleport checks the bag itself and banks
 first whenever necessary.
 Jewelry keeps farming through empty periods: when every box is broken, the
 script keeps scanning until the store restocks, then continues firing. It only
@@ -208,21 +221,22 @@ frames, waits `core:getCollectWait()` (live ping + 300ms), and then waits for
 the live bag HUD to clear before returning. No `SetTeam` is used, so banking
 never respawns the character.
 
-The next heist's first teleport respawns the character. `core:travel` therefore
+The next heist's first teleport rebuilds the character. `core:travel` therefore
 checks `core:hasLootToLose()` (queued total plus the live bag) before using the
-respawn race. If anything is still in the bag, it banks first; if banking
-fails, it falls back to the normal teleport instead of risking the loot.
+first-teleport method. If anything is still in the bag, it banks first; if
+banking fails, it falls back to the normal teleport instead of risking the
+loot.
 `core:flushCollect` and `core:collect` both refuse to clear the queue until
 the bank is confirmed: `core:waitForBank()` accepts either an empty bag HUD or
 a wallet increase matching the expected payout, so a lagging bag HUD or a
 missed pad landing cannot strand the cycle.
 
-The mini-heist sweeps use the same respawn race on every teleport, not just
-the first. Their pickups are not turned in, so the sweep skips the bank trip;
-the bag value they leave behind is banked by the next main heist's pre-respawn
-check. Two consecutive respawn failures disable the race for the rest of the
-run and fall back to normal pivots. Queued main-heist loot still blocks the
-respawn and is banked before the sweep continues.
+The mini-heist sweeps use the same first-teleport method on every teleport, not
+just the first. Their pickups are not turned in, so the sweep skips the bank
+trip; the bag value they leave behind is banked by the next main heist's
+pre-teleport check. Two consecutive teleport failures disable the method for the
+rest of the run and fall back to normal pivots. Queued main-heist loot still
+blocks it and is banked before the sweep continues.
 
 Settings:
 
@@ -230,14 +244,25 @@ Settings:
   after each one. The respawn race still refuses to run with a non-empty bag.
 - `heists.walletCapacity` (35000) — the game's wallet limit.
 - `heists.walletSafety` (1000) — headroom kept below the limit.
-- `movement.respawnTeleport` (true) — use the SetTeam respawn race.
-- `movement.respawnTeleportFrames` (50) — position writes per respawn.
+- `movement.respawnTeleport` (true) — enable the first-teleport method.
+- `movement.teleportMethod` ("teleporter") — `"teleporter"` is the primary
+  method; `"respawn"` is the deprecated SetTeam race. Both stay implemented.
+- `movement.teleporterName` ("Teleporter1") — the part stepped onto first.
+- `movement.teleporterSettle` (0.3s) — wait after stepping onto the part.
+- `movement.teleporterSpamBuffer` (0.1s) — added to the ping for the Stepped
+  position hold.
+- `movement.respawnSpamBuffer` (0.2s) — added to the ping for the deprecated
+  RenderStepped hold.
+- `movement.respawnTeleportFrames` (50) — position writes in the post-landing
+  correction passes.
 - `movement.baseTeleportFrames` (50) — position writes per bank.
-- `miniHeists.respawnEveryTeleport` (true) — respawn on every mini-heist
-  teleport. Set to `false` to respawn only on the first move of a sweep.
-- `vip.enabled` (true) — check the VIP gamepass once per session.
+- `miniHeists.respawnEveryTeleport` (true) — teleport on every mini-heist
+  move. Set to `false` to use it only on the first move of a sweep.
+- `vip.enabled` (true) — check the VIP gamepass.
 - `vip.gamepassId` (1999880424) — the VIP gamepass; owning it doubles the
   main-heist targets. Without it the base targets are used.
+- `vip.refreshSeconds` (300) — how long a VIP lookup stays cached.
+- `vip.override` (nil) — force VIP on (`true`) or off (`false`) for testing.
 
 ## Anti-AFK
 
@@ -346,14 +371,14 @@ house pickups per cluster that the shared station misses; the airport pair
 still completes in one group fire. The retry only runs for groups with more
 than one member and costs about one round trip per missed pickup.
 
-Every mini-heist teleport uses the same SetTeam respawn race as the main
-heists: the character respawns, the chosen station is written for 50 frames,
-and the script waits for the Criminal promotion before firing. Mini-heist
-pickups are not turned in, so the sweep skips the bank trip and keeps moving;
-the bag value left behind is banked by the next main heist's pre-respawn
-check. Two consecutive respawn failures disable the race for the rest of the
-run and fall back to normal pivots. Set
-`miniHeists.respawnEveryTeleport = false` to return to one respawn per sweep.
+Every mini-heist teleport uses the same first-teleport method as the main
+heists: the chosen station is held through the landing and the script waits
+for the Criminal promotion before firing. Mini-heist pickups are not turned
+in, so the sweep skips the bank trip and keeps moving; the bag value left
+behind is banked by the next main heist's pre-teleport check. Two consecutive
+teleport failures disable the method for the rest of the run and fall back to
+normal pivots. Set `miniHeists.respawnEveryTeleport = false` to use it only on
+the first move of a sweep.
 
 Pickups respawn after roughly 20-60 seconds, so each boundary sweep takes
 whatever is available without delaying the heist chain. Per-robbery sweeps are
@@ -419,14 +444,17 @@ off.
 ## Teleport methods
 
 The first heist teleport and the collect/bank teleport do not rely on a single
-`PivotTo`. They write `HumanoidRootPart.Position` on every frame for 50 frames
-(`movement.respawnTeleportFrames` and `movement.baseTeleportFrames`), which
-lands the character before server position correction can pull it back. The
-respawn version first calls `SetTeam("Prisoners")`; the bank version does not.
-Every other teleport (vent, farm spots, fallback travel, mini-heist moves)
-still registers its target with `core:enforcePosition(targetCFrame)`. While the
-lock is active, a `RunService.Stepped` connection re-applies that CFrame and
-zeroes the root's linear and angular velocity every physics step.
+`PivotTo`. The first teleport uses the method selected by
+`movement.teleportMethod` (see above): the teleporter method holds the
+destination with `CFrame` writes on `RunService.Stepped` for the ping plus
+0.1s, and the deprecated respawn method does the same on `RenderStepped` for
+the ping plus 0.2s after `SetTeam("Prisoners")`. The bank teleport writes
+`HumanoidRootPart.Position` for 50 frames (`movement.baseTeleportFrames`)
+without a team switch. Every other teleport (vent, farm spots, fallback
+travel, mini-heist moves) still registers its target with
+`core:enforcePosition(targetCFrame)`. While the lock is active, a
+`RunService.Stepped` connection re-applies that CFrame and zeroes the root's
+linear and angular velocity every physics step.
 
 The lock is timed rather than indefinite, so later movement and teleports are
 never blocked:
@@ -480,7 +508,7 @@ levers refire every 0.5s, and Jewelry volleys every 0.1s.
 
 Jewelry uses exactly the three requested station visits, in this order:
 `(-83, 31, 823)`, the same station again, then `(-134, 26, 827)`. The very
-first approach to the boxes uses the `SetTeam("Prisoners")` respawn race and
+first approach to the boxes uses the first-teleport method and
 fires nothing: it only places the character, so server correction cannot pull
 it back to the store front. It waits for the server's Criminal promotion, and
 the 13s farm budget starts after this placement, so the promotion wait does not
@@ -723,7 +751,7 @@ Then add `"Example"` to `Shared.settings.robberyOrder`.
 
 | Method | Purpose |
 | --- | --- |
-| `core:travel(destination, isLocked, label)` | respawn via Prisoners if needed, noclip teleport |
+| `core:travel(destination, isLocked, label)` | first-teleport method if needed, noclip teleport |
 | `core:enforcePosition(cframe, duration)` | re-apply a teleport target on `RunService.Stepped` |
 | `core:releasePosition()` | clear the active teleport lock |
 | `core:collect(label)` | deferred mode: queue this heist's payout and stats; immediate mode: base teleport, wait, record the real payout |

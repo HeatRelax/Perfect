@@ -62,11 +62,23 @@ Shared.settings = {
 		-- character off the destination.
 		teleportLockTime = 0.6,
 
-		-- First heist teleport: SetTeam("Prisoners") forces a respawn, then
-		-- the destination is written on every frame while the server rebuilds
-		-- the character. The respawn race only runs when the bag is empty;
-		-- otherwise Core banks first or falls back to normal travel.
+		-- First heist teleport. The landing method is selected here:
+		--   "teleporter" (default) - step onto workspace.Teleporter1, wait
+		--     teleporterSettle, then hold the destination on
+		--     RunService.Stepped for ping + teleporterSpamBuffer.
+		--   "respawn" (deprecated) - SetTeam("Prisoners") through
+		--     ReplicatedStorage.RemoteFunction, then hold the destination on
+		--     RunService.RenderStepped for ping + respawnSpamBuffer.
+		-- Flip teleportMethod to switch; both implementations stay in Core
+		-- (Core:teleporterSpamTeleport and Core:respawnSpamTeleport).
+		-- The method only runs when the bag is empty; otherwise Core banks
+		-- first or falls back to normal travel.
 		respawnTeleport = true,
+		teleportMethod = "teleporter",
+		teleporterName = "Teleporter1",
+		teleporterSettle = 0.3,
+		teleporterSpamBuffer = 0.1,
+		respawnSpamBuffer = 0.2,
 		respawnTeleportFrames = 50,
 		respawnPromoteTimeout = 8,
 
@@ -184,13 +196,20 @@ Shared.settings = {
 		walletSafety = 1000,
 	},
 
-	-- Mad City VIP doubles every main-heist payout. Ownership is checked once
-	-- per session through MarketplaceService; the doubled targets are only
-	-- used when this pass is owned. Without it (or if the lookup fails), the
+	-- Mad City VIP doubles every main-heist payout. Ownership is checked
+	-- through MarketplaceService and cached for refreshSeconds so a pass
+	-- bought mid-run is picked up; a purchase made through the in-game prompt
+	-- updates the cache immediately. Without it (or if the lookup fails), the
 	-- farm stops at the base payout the game actually grants.
 	vip = {
 		enabled = true,
 		gamepassId = 1999880424,
+		refreshSeconds = 300,
+
+		-- Debug/testing only: true forces the doubled (VIP) targets, false
+		-- forces the base targets, nil uses the real gamepass check. Handy
+		-- for testing the VIP branch on an account that does not own it.
+		override = nil,
 	},
 
 	timing = {
