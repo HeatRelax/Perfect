@@ -110,7 +110,8 @@ travel. For main heists the method only runs when the bag is empty;
 `core:travel` banks any leftover loot first and falls back to the normal
 teleport if banking or the teleport fails. Mini heists do not turn their
 pickups in, so they use it on every teleport and pass `ignoreBag = true`;
-queued main-heist loot still blocks it.
+queued main-heist loot still blocks it, and the sweep never makes a base trip
+of its own (the next main heist banks the queue before its respawn).
 
 The collect/bank teleport is the same 50-frame position spam at
 `settings.finalCFrame` (2023, 26, 424), but without a team switch, so banking

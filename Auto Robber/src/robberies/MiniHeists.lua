@@ -1092,16 +1092,9 @@ function MiniHeists.run(core)
 		return false
 	end
 
-	-- Mini heist pickups are not turned in. Their bag value is left for the
-	-- next heist's pre-respawn bank; only queued main-heist loot has to be
-	-- banked here (and a non-zero queue blocks mini respawns anyway).
-	if core:getPendingTotal() > 0 and not core.stopped and not core:isDead()
-		and not core:hasOtherPlayers() then
-		if not core:flushCollect("Banking queued loot...") then
-			return false
-		end
-	end
-
+	-- Mini heist pickups are not turned in, and any queued main-heist loot is
+	-- safe in the bag until the next main heist's pre-respawn bank. Do not make
+	-- a base trip from the mini-heist sweep.
 	return not core:isDead()
 end
 
