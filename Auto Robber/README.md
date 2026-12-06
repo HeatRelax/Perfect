@@ -675,12 +675,19 @@ the connection returns rejoins the game. There is no `Reconnect failed - rejoin
 manually` state while `kickMaxAttempts` is `0` (the default); setting it above
 `0` restores a hard cap for debugging.
 
-The watcher listens to both `GuiService.ErrorMessageChanged` and the
-`RobloxPromptGui.promptOverlay` error prompt, so it still works if one signal is
-missed. `GuiService:GetErrorCode()` is used to ignore errors that a rejoin cannot
-fix, such as moderation, security checks, a wrong client version, or a private
-server kick. It also ignores `DisconnectClientRequest`, which is what an
-intentional leave looks like.
+The watcher listens to `GuiService.ErrorMessageChanged`, the
+`RobloxPromptGui.promptOverlay` error prompt, and its `ErrorMessage` text
+changes, and it also polls the prompt every 0.1s. That matters because the
+`ErrorPrompt` instance is reused for later errors: a second kick can change only
+its text, with no new `DescendantAdded` event. The prompt is read immediately
+(the label can be filled a frame later, so it retries for up to a second), and a
+hidden prompt is ignored so stale text cannot trigger a false rejoin. A message
+containing `Error Code: 267` or "kicked" always rejoins, even if
+`GuiService:GetErrorCode()` still reports an older error.
+`GuiService:GetErrorCode()` is used to ignore errors that a rejoin cannot fix,
+such as moderation, security checks, a wrong client version, or a private server
+kick. It also ignores `DisconnectClientRequest`, which is what an intentional
+leave looks like.
 
 The Auto Robber's own `core:rejoin()` flow uses the same retry loop, so a
 teleport that fails at the end of a cycle or on death is retried instead of

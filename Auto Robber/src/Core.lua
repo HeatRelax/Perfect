@@ -1562,8 +1562,14 @@ function Core:watchForDisconnects()
 		end
 		lastHandledAt = now
 
+		-- A kick prompt (Error Code 267) is authoritative even if
+		-- GuiService still reports an older, non-rejoinable code.
+		local text = tostring(message or "")
+		local kicked = string.find(text, "Error Code: 267", 1, true) ~= nil
+			or string.find(string.lower(text), "kicked", 1, true) ~= nil
+
 		local code = getDisconnectCode(guiService)
-		if code and NO_REJOIN_ERRORS[code] then
+		if code and NO_REJOIN_ERRORS[code] and not kicked then
 			self:setStep(describeDisconnect(code) .. " - rejoin manually")
 			warn(string.format(
 				"[Auto Robber] Disconnect will not be auto-rejoined (%s): %s",
@@ -1602,23 +1608,70 @@ function Core:watchForDisconnects()
 				return
 			end
 
+			-- Read the message as soon as it exists. The label is often filled
+			-- a frame after the prompt appears, so retry briefly.
 			local function onPrompt(prompt)
-				task.wait(0.25)
-				handle(readErrorPromptMessage(prompt))
+				task.spawn(function()
+					local deadline = os.clock() + 1
+					while os.clock() < deadline do
+						if prompt.Visible == false or prompt.Parent == nil then
+							return
+						end
+						local message = readErrorPromptMessage(prompt)
+						if message ~= "" then
+							handle(message)
+							return
+						end
+						task.wait(0.05)
+					end
+				end)
+			end
+
+			-- The ErrorPrompt instance is reused for later errors, so its
+			-- text can change without a new DescendantAdded event.
+			local watched = {}
+			local function watchPrompt(prompt)
+				if watched[prompt] then
+					onPrompt(prompt)
+					return
+				end
+				watched[prompt] = true
+				onPrompt(prompt)
+				local label = prompt:FindFirstChild("ErrorMessage", true)
+				if label and label:IsA("TextLabel") then
+					label:GetPropertyChangedSignal("Text"):Connect(function()
+						if label.Text ~= "" and prompt.Visible ~= false then
+							handle(label.Text)
+						end
+					end)
+				end
 			end
 
 			overlay.DescendantAdded:Connect(function(descendant)
 				if descendant.Name == "ErrorPrompt" then
-					onPrompt(descendant)
+					watchPrompt(descendant)
 				end
 			end)
 
 			local existing = overlay:FindFirstChild("ErrorPrompt", true)
 			if existing then
-				onPrompt(existing)
+				watchPrompt(existing)
 			end
 
 			print("[Auto Robber] Disconnect watcher active")
+
+			-- Poll as a backstop: a kick can be shown by reusing the prompt
+			-- (text change only) or before the connections above are made.
+			while not self.stopped do
+				task.wait(0.1)
+				local prompt = overlay:FindFirstChild("ErrorPrompt", true)
+				if prompt and prompt.Visible ~= false then
+					local message = readErrorPromptMessage(prompt)
+					if message ~= "" then
+						handle(message)
+					end
+				end
+			end
 		end)
 		if not ok then
 			warn("[Auto Robber] Disconnect prompt watcher failed: " .. tostring(err))
