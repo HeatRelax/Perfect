@@ -893,6 +893,9 @@ local function runPromptSweep(core, settings, state)
 
 		local taken = false
 		local attemptsUsed = 0
+		-- A lock recovery would teleport the character away and cancel the
+		-- proximity hold, so mark the hold as busy for its whole duration.
+		core.state.holdingPrompt = true
 		for attempt = 1, attempts do
 			if core:isDead() then
 				break
@@ -911,6 +914,13 @@ local function runPromptSweep(core, settings, state)
 			-- character pinned inside the guard's 15-stud radius for the whole
 			-- hold, then refresh once more before the Event.
 			core:enforcePosition(targetCFrame, holdTime + confirmTimeout + 0.5)
+
+			-- Let an in-flight lock recovery finish before the hold starts;
+			-- it would otherwise move the character mid-hold.
+			local waitUntil = os.clock() + 2
+			while core.state.recovering and os.clock() < waitUntil and not core.stopped do
+				task.wait(0.05)
+			end
 
 			attemptsUsed += 1
 			promptHold:FireServer(object.part)
@@ -948,6 +958,7 @@ local function runPromptSweep(core, settings, state)
 				task.wait(preFireDelay)
 			end
 		end
+		core.state.holdingPrompt = false
 
 		if taken then
 			collected += 1

@@ -472,8 +472,12 @@ travel, mini-heist moves) still registers its target with
 every physics step. When the character is pulled more than
 `movement.positionLockThreshold` (4 studs) away, the lock does not write a raw
 CFrame back: it runs the teleport method to recover (one recovery at a time,
-at most once per `movement.positionLockWriteInterval`). Raw CFrame answers to a
-correction are what the server rejects and rubber-bands.
+at most once per `movement.positionLockWriteInterval`). Recoveries are skipped
+while a proximity prompt hold is in progress, during tweens, and during team
+switches, because moving the character cancels a hold. At most
+`movement.positionLockMaxRecoveries` (3) recoveries run per lock; the budget
+refills after 3s of a stable position. Raw CFrame answers to a correction are
+what the server rejects and rubber-bands.
 
 The lock is timed rather than indefinite, so later movement and teleports are
 never blocked:
@@ -483,6 +487,8 @@ never blocked:
   re-writes the CFrame.
 - `movement.positionLockWriteInterval` (0.2s) — minimum time between lock
   writes.
+- `movement.positionLockMaxRecoveries` (3) — teleport-method recoveries per
+  lock before backing off; refills after 3s stable.
 - `core:holdPosition(cframe)` extends the same lock for the whole farm
   (`heistTimeLimits`); Bank, Club, Ship, and Casino use it so the bag keeps
   filling.

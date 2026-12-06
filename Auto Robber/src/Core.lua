@@ -182,6 +182,7 @@ function Core.new(shared, performance, stats)
 		reconnectLabel = "Reconnecting",
 		switchingTeam = false,
 		recovering = false,
+		holdingPrompt = false,
 		hiding = false,
 		midHeist = false,
 		currentRobbery = nil,
@@ -2469,20 +2470,33 @@ function Core:enforcePosition(targetCFrame, duration)
 		-- Keep the character still, but never answer a correction with a raw
 		-- CFrame write: the server rejects those and rubber-bands the
 		-- character back. Recover with the teleport method instead, one
-		-- recovery at a time.
+		-- recovery at a time, and never while a proximity hold, tween, or team
+		-- switch is in progress: moving the character cancels the hold.
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		if (root.Position - target.Position).Magnitude <= threshold then
+			self.positionLockStableAt = os.clock()
+			return
+		end
+		if self.state.recovering or self.state.holdingPrompt
+			or self.activeTween or self.state.switchingTeam then
 			return
 		end
 		local now = os.clock()
 		if now - (self.positionLockLastWrite or 0) < interval then
 			return
 		end
-		if self.state.recovering then
-			return
+		-- Bounded recoveries: a server that keeps pulling cannot make the
+		-- method run forever. The budget refills after a stable period.
+		local maxRecoveries = movement.positionLockMaxRecoveries or 3
+		if (self.positionLockRecoveries or 0) >= maxRecoveries then
+			if now - (self.positionLockStableAt or 0) < 3 then
+				return
+			end
+			self.positionLockRecoveries = 0
 		end
 		self.positionLockLastWrite = now
+		self.positionLockRecoveries = (self.positionLockRecoveries or 0) + 1
 		self.state.recovering = true
 		local position = target.Position
 		task.spawn(function()
@@ -2504,6 +2518,8 @@ function Core:releasePosition()
 	self.positionLockCFrame = nil
 	self.positionLockUntil = 0
 	self.positionLockLastWrite = nil
+	self.positionLockRecoveries = 0
+	self.positionLockStableAt = 0
 end
 
 -- Pin the character to the heist's payout spot. Bank, Casino, and Club fill
