@@ -1618,6 +1618,9 @@ function Core:stop()
 	self:cancelTween()
 	self:releasePosition()
 	self:setNoclip(false)
+
+	-- Release the single-instance guard so a deliberate reload can start.
+	_G.AR = nil
 end
 
 -- The join menu keeps the HUD hidden until Play is pressed. Enable the same

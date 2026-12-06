@@ -3,6 +3,17 @@
 	Entry point. Host Main.lua next to src/, then run this file.
 ]]
 
+-- Single-instance guard. Executing the script twice in the same client would
+-- run two farms on one character: both write the position every frame and
+-- fight each other, which can force a character reset. The first instance
+-- claims _G.AR; a second execution sees it and exits immediately. A deliberate
+-- Core:stop clears it so a reload can start again.
+if _G.AR then
+	warn("[Auto Robber] already running (_G.AR is set) - skipping duplicate instance")
+	return
+end
+_G.AR = true
+
 local repo = "HeatRelax/Perfect"
 local repoPath = "Auto%20Robber/"
 

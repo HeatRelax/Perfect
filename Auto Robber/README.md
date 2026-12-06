@@ -704,6 +704,15 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/LuaSecurity/Perfect/r
 
 If the repo or folder moves, update `baseUrl` at the top of `Main.lua`.
 
+### Single instance
+
+`Main.lua` sets `_G.AR = true` when it starts and refuses to run if `_G.AR` is
+already set. Executing the script twice in one client would run two farms on
+the same character, both writing the position every frame, which can force a
+character reset. `Core:stop()` clears the flag, so a deliberate reload still
+works; if a script is killed without stopping, clear it with `_G.AR = nil`
+before starting again. Rejoining also resets it.
+
 ## Editing
 
 - `src/Shared.lua` — service references, shared settings, game helpers, cash formatting
