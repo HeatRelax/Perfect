@@ -977,10 +977,10 @@ function Core:spamCFrame(position, duration, renderStep)
 	return not (self.stopped or self.state.aborted)
 end
 
--- Primary first-teleport method: step onto workspace.Teleporter1, wait for
+-- Alternate first-teleport method: step onto workspace.Teleporter1, wait for
 -- the touch to process, then hold the destination for one round trip plus a
--- frame. Mirrors the requested snippet: root.CFrame = Teleporter1.CFrame,
--- task.wait(0.3), then per-frame CFrame writes on RunService.Stepped.
+-- frame. Kept because it is bag-safe: it can answer a mid-farm correction
+-- without respawning the character.
 function Core:teleporterSpamTeleport(position)
 	local movement = self.settings.movement
 	local teleporterName = movement.teleporterName or "Teleporter1"
@@ -1006,10 +1006,9 @@ function Core:teleporterSpamTeleport(position)
 	return landed
 end
 
--- DEPRECATED: set movement.teleportMethod = "respawn" to use this instead.
--- SetTeam("Prisoners") forces a respawn, then the destination is held on
--- RenderStepped for one round trip plus a frame while the server rebuilds
--- the character.
+-- Primary first-teleport method: SetTeam("Prisoners") forces a respawn, then
+-- the destination is held on RenderStepped for one round trip plus a frame
+-- while the server rebuilds the character.
 function Core:respawnSpamTeleport(position)
 	local movement = self.settings.movement
 	self.state.switchingTeam = true
@@ -1025,6 +1024,24 @@ function Core:respawnSpamTeleport(position)
 	)
 	self.state.switchingTeam = false
 	return landed
+end
+
+-- Teleport used to answer a correction. The selected method is used, but a
+-- SetTeam respawn destroys unbanked loot: when the bag has loot, keep the
+-- same RenderStepped hold without the team switch instead.
+function Core:recoveryTeleport(position)
+	local movement = self.settings.movement
+	if (movement.teleportMethod or "respawn") == "respawn" then
+		if self:hasLootToLose() then
+			return self:spamCFrame(
+				position,
+				self:getPing() + (movement.respawnSpamBuffer or 0.2),
+				true
+			)
+		end
+		return self:respawnSpamTeleport(position)
+	end
+	return self:teleporterSpamTeleport(position)
 end
 
 -- The first teleport of every heist uses the landing method selected by
@@ -1081,9 +1098,9 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 		math.floor(self.settings.movement.respawnTeleportFrames or 50)
 	)
 
-	-- One setting selects the landing method. "teleporter" is the primary
-	-- method; "respawn" is the deprecated SetTeam race.
-	local method = self.settings.movement.teleportMethod or "teleporter"
+	-- One setting selects the landing method. "respawn" is the primary
+	-- method; "teleporter" is the alternate bag-safe one.
+	local method = self.settings.movement.teleportMethod or "respawn"
 	local landed
 	if method == "respawn" then
 		landed = self:respawnSpamTeleport(position)
@@ -1225,13 +1242,7 @@ function Core:stableLanding(position, isLocked, persistTime)
 			if corrections > attempts then
 				return false
 			end
-			local ok
-			if (movement.teleportMethod or "teleporter") == "respawn" then
-				ok = self:respawnSpamTeleport(position)
-			else
-				ok = self:teleporterSpamTeleport(position)
-			end
-			if not ok then
+			if not self:recoveryTeleport(position) then
 				return false
 			end
 			stableSince = os.clock()
@@ -2575,11 +2586,7 @@ function Core:enforcePosition(targetCFrame, duration)
 		self.state.recovering = true
 		local position = target.Position
 		task.spawn(function()
-			if (movement.teleportMethod or "teleporter") == "respawn" then
-				self:respawnSpamTeleport(position)
-			else
-				self:teleporterSpamTeleport(position)
-			end
+			self:recoveryTeleport(position)
 			self.state.recovering = false
 		end)
 	end)

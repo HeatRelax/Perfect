@@ -70,24 +70,20 @@ Shared.settings = {
 		teleportLockTime = 0.6,
 
 		-- First heist teleport. The landing method is selected here:
-		--   "teleporter" (default) - step onto workspace.Teleporter1, wait
-		--     teleporterSettle, then hold the destination on
-		--     RunService.Stepped for ping + teleporterSpamBuffer.
-		--   "respawn" (deprecated) - SetTeam("Prisoners") through
+		--   "respawn" (default) - SetTeam("Prisoners") through
 		--     ReplicatedStorage.RemoteFunction, then hold the destination on
 		--     RunService.RenderStepped for ping + respawnSpamBuffer.
+		--   "teleporter" - step onto workspace.Teleporter1, wait
+		--     teleporterSettle, then hold the destination on
+		--     RunService.Stepped for ping + teleporterSpamBuffer.
 		-- Flip teleportMethod to switch; both implementations stay in Core
-		-- (Core:teleporterSpamTeleport and Core:respawnSpamTeleport).
+		-- (Core:respawnSpamTeleport and Core:teleporterSpamTeleport).
 		-- The method only runs when the bag is empty; otherwise Core banks
 		-- first or falls back to normal travel.
 		respawnTeleport = true,
-		teleportMethod = "teleporter",
+		teleportMethod = "respawn",
 		teleporterName = "Teleporter1",
 		teleporterSettle = 0.3,
-
-		-- Exactly the requested method: after the Teleporter1 step and its
-		-- 0.3s settle, hold the destination on RunService.Stepped for the live
-		-- ping + 0.1s.
 		teleporterSpamBuffer = 0.1,
 		respawnSpamBuffer = 0.2,
 		respawnTeleportFrames = 50,

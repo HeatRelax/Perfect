@@ -84,18 +84,21 @@ Settings live in `Shared.settings.skipIntro`:
 Every heist's first teleport uses the landing method selected by
 `movement.teleportMethod`:
 
-- `"teleporter"` (default) — set the root to `workspace.Teleporter1`'s CFrame
+- `"respawn"` (default) — call
+  `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")` to
+  force a fresh respawn, then hold the destination on `RunService.RenderStepped`
+  for the ping plus `movement.respawnSpamBuffer` (0.2s).
+- `"teleporter"` (alternate) — set the root to `workspace.Teleporter1`'s CFrame
   (`movement.teleporterName`), wait `movement.teleporterSettle` (0.3s) for the
   touch to process, then hold the destination with `CFrame` writes on
   `RunService.Stepped` for the live ping plus `movement.teleporterSpamBuffer`
   (0.1s), disconnecting when the duration is reached.
-- `"respawn"` (deprecated) — call
-  `ReplicatedStorage.RemoteFunction:InvokeServer("SetTeam", "Prisoners")` to
-  force a fresh respawn, then hold the destination on `RunService.RenderStepped`
-  for the ping plus `movement.respawnSpamBuffer` (0.2s).
 
-Both implementations stay in `Core` (`teleporterSpamTeleport` and
-`respawnSpamTeleport`); switching is a one-line change to `teleportMethod`.
+Both implementations stay in `Core` (`respawnSpamTeleport` and
+`teleporterSpamTeleport`); switching is a one-line change to `teleportMethod`.
+Corrections use `core:recoveryTeleport()`: the selected method, except that a
+SetTeam respawn is skipped while the bag holds loot (it would destroy it), and
+the same RenderStepped hold runs without the team switch instead.
 After either method the server promotes the character back to Criminals within
 about two seconds. Mini heists then keep the frame-spam persist (they move
 constantly). Main-heist travel instead uses `core:stableLanding()`: one
@@ -252,13 +255,13 @@ Settings:
 - `heists.walletCapacity` (35000) — the game's wallet limit.
 - `heists.walletSafety` (1000) — headroom kept below the limit.
 - `movement.respawnTeleport` (true) — enable the first-teleport method.
-- `movement.teleportMethod` ("teleporter") — `"teleporter"` is the primary
-  method; `"respawn"` is the deprecated SetTeam race. Both stay implemented.
+- `movement.teleportMethod` ("respawn") — `"respawn"` is the primary SetTeam
+  method; `"teleporter"` is the alternate. Both stay implemented.
 - `movement.teleporterName` ("Teleporter1") — the part stepped onto first.
 - `movement.teleporterSettle` (0.3s) — wait after stepping onto the part.
 - `movement.teleporterSpamBuffer` (0.1s) — added to the ping for the Stepped
-  position hold.
-- `movement.respawnSpamBuffer` (0.2s) — added to the ping for the deprecated
+  hold.
+- `movement.respawnSpamBuffer` (0.2s) — added to the ping for the
   RenderStepped hold.
 - `movement.respawnTeleportFrames` (50) — position writes in the mini-heist
   post-landing correction passes.
@@ -461,10 +464,11 @@ off.
 
 The first heist teleport and the collect/bank teleport do not rely on a single
 `PivotTo`. The first teleport uses the method selected by
-`movement.teleportMethod` (see above): the teleporter method holds the
-destination with `CFrame` writes on `RunService.Stepped` for the ping plus
-0.1s, and the deprecated respawn method does the same on `RenderStepped` for
-the ping plus 0.2s after `SetTeam("Prisoners")`. The bank teleport writes
+`movement.teleportMethod` (see above): the default respawn method holds the
+destination on `RenderStepped` for the ping plus 0.2s after
+`SetTeam("Prisoners")`, and the alternate teleporter method does the same on
+`RunService.Stepped` for the ping plus 0.1s after stepping onto Teleporter1.
+The bank teleport writes
 `HumanoidRootPart.Position` for 50 frames (`movement.baseTeleportFrames`)
 without a team switch. Every other teleport (vent, farm spots, fallback
 travel, mini-heist moves) still registers its target with
