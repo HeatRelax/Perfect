@@ -529,7 +529,19 @@ function Core:getHeistEarned()
 
 	local earned = 0
 	local fresh = false
+	if value == nil or value <= 0 then
+		-- The bag emptied (or is hidden). If it comes back already at the
+		-- maximum it is this round's loot, not a stale baseline.
+		watch.sawEmpty = true
+	end
 	if value then
+		if watch.sawEmpty and maxTarget > 0 and value >= maxTarget
+			and not watch.bagReset then
+			watch.bagReset = true
+			watch.bagStart = 0
+			watch.earnedChangedAt = now
+			watch.lastProgressAt = now
+		end
 		if watch.bagStart == nil then
 			-- The bag was hidden when the baseline was taken. Its first
 			-- visible value becomes the baseline; a stale bag must not count.
