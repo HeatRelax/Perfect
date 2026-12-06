@@ -78,10 +78,10 @@ Shared.settings = {
 		teleporterName = "Teleporter1",
 		teleporterSettle = 0.3,
 
-		-- 200ms on top of the live ping: the extra round-trip margin keeps the
-		-- position hold through a late server correction so the character
-		-- cannot be pulled back after the spam ends.
-		teleporterSpamBuffer = 0.2,
+		-- Exactly the requested method: after the Teleporter1 step and its
+		-- 0.3s settle, hold the destination on RunService.Stepped for the live
+		-- ping + 0.1s.
+		teleporterSpamBuffer = 0.1,
 		respawnSpamBuffer = 0.2,
 		respawnTeleportFrames = 50,
 		respawnPromoteTimeout = 8,
