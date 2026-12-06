@@ -100,17 +100,18 @@ Both implementations stay in `Core` (`teleporterSpamTeleport` and
 After either method the server promotes the character back to Criminals within
 about two seconds. Mini heists then keep the frame-spam persist (they move
 constantly). Main-heist travel instead uses `core:stableLanding()`: one
-teleport, then if the server pulls the character back it teleports straight
-back, repeating until the position stays within `stableLandingDistance` (8) for
-`stableLandingChecks` (2) consecutive polls (capped by
-`stableLandingAttempts`, 10). Only then is the position persisted with the
-position lock for at least `heistPersistTime` (1s). If it never stabilizes, the
-call reports failure so the caller can fall back to normal travel. For main
-heists the method only runs when the bag is empty; `core:travel` banks any
-leftover loot first and falls back to the normal teleport if banking or the
-teleport fails. Mini heists do not turn their pickups in, so they use it on
-every teleport and pass `ignoreBag = true`; queued main-heist loot still blocks
-it.
+teleport, then the position is checked every frame; any correction (tpback) is
+answered immediately by re-running the method's per-frame hold, and the
+landing is only accepted after `stableLandingHold` (1.5s) with no correction
+(capped by `stableLandingAttempts`/`stableLandingTimeout`). Only then is the
+position persisted with the position lock for at least `heistPersistTime`
+(1s), and the event log notes `Landing stable after N correction(s)`. If it
+never stabilizes, the call reports failure so the caller can fall back to
+normal travel. For main heists the method only runs when the bag is empty;
+`core:travel` banks any leftover loot first and falls back to the normal
+teleport if banking or the teleport fails. Mini heists do not turn their
+pickups in, so they use it on every teleport and pass `ignoreBag = true`;
+queued main-heist loot still blocks it.
 
 The collect/bank teleport is the same 50-frame position spam at
 `settings.finalCFrame` (2023, 26, 424), but without a team switch, so banking
@@ -263,9 +264,11 @@ Settings:
   post-landing correction passes.
 - `movement.stableLandingDistance` (8) — max studs from the destination to
   count as landed.
-- `movement.stableLandingChecks` (2) — consecutive in-range polls before a
-  main-heist landing is accepted.
-- `movement.stableLandingAttempts` (10) — re-teleport cap before giving up.
+- `movement.stableLandingHold` (1.5s) — quiet window with no correction before
+  a main-heist landing is accepted.
+- `movement.stableLandingAttempts` (10) — correction (tpback) cap before giving
+  up.
+- `movement.stableLandingTimeout` (12s) — overall landing wait cap.
 - `movement.heistPersistTime` (1s) — minimum position-lock time after a stable
   main-heist landing.
 - `movement.baseTeleportFrames` (50) — position writes per bank.

@@ -1165,44 +1165,60 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 end
 
 -- Main-heist landing stabilizer. After the one teleport the server can pull
--- the character back to the heist entrance; teleport straight back whenever
--- that happens. Once the position holds for stableLandingChecks polls, persist
--- it with the position lock so it cannot be pulled away again. Mini heists do
--- not use this: they keep the frame-spam path in respawnTeleport.
+-- the character back to the heist entrance; the position is checked every
+-- frame and any correction is answered immediately by re-running the frame
+-- hold of the teleport method. The landing only counts as done once no
+-- correction has happened for stableLandingHold seconds, and only then is the
+-- position persisted. Mini heists keep the frame-spam path in respawnTeleport.
 function Core:stableLanding(position, isLocked, persistTime)
 	local movement = self.settings.movement
 	local threshold = movement.stableLandingDistance or 8
-	local needed = math.max(1, math.floor(movement.stableLandingChecks or 2))
+	local holdTime = movement.stableLandingHold or 1.5
 	local attempts = math.max(1, math.floor(movement.stableLandingAttempts or 10))
-	local waitTime = math.max(self:getBaseWait(), 0.1)
+	local deadline = os.clock() + (movement.stableLandingTimeout or 12)
+	local holdDuration = self:getPing() + (movement.teleporterSpamBuffer or 0.2)
 	local target = CFrame.new(position)
+	local corrections = 0
+	local stableSince = os.clock()
 
-	local stable = 0
-	for _ = 1, attempts do
+	local root = self:getRoot()
+	if not root then
+		return false
+	end
+	root.CFrame = target
+
+	while os.clock() < deadline do
 		if self.stopped or self.state.aborted or (isLocked and isLocked()) then
 			return false
 		end
 
-		local root = self:getRoot()
-		if not root then
+		local current = self:getRoot()
+		if not current then
 			return false
 		end
 
-		if (root.Position - position).Magnitude > threshold then
-			-- Pulled away: teleport back and give the server a round trip to
-			-- accept it before the next check.
-			stable = 0
-			root.CFrame = target
-		else
-			stable += 1
-			if stable >= needed then
-				local persist = math.max(tonumber(persistTime) or 0,
-					movement.heistPersistTime or 1)
-				self:enforcePosition(target, persist)
-				return true
+		if (current.Position - position).Magnitude > threshold then
+			-- A correction landed. Answer it with the same per-frame hold the
+			-- teleport method uses, then restart the quiet window.
+			corrections += 1
+			if corrections > attempts then
+				return false
 			end
+			if not self:spamCFrame(position, holdDuration, false) then
+				return false
+			end
+			stableSince = os.clock()
+		elseif (os.clock() - stableSince) >= holdTime then
+			if corrections > 0 and self.stats then
+				self.stats:recordEvent(
+					"Landing stable after " .. corrections .. " correction(s)")
+			end
+			self:enforcePosition(target,
+				math.max(tonumber(persistTime) or 0, movement.heistPersistTime or 1))
+			return true
 		end
-		task.wait(waitTime)
+
+		task.wait()
 	end
 	return false
 end

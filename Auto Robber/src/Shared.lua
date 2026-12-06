@@ -95,15 +95,17 @@ Shared.settings = {
 		-- position writes win before the heist starts.
 		respawnLandingHold = 0.8,
 
-		-- Main-heist landing stabilizer. After the one teleport the server can
-		-- pull the character back; it is re-teleported until it stays within
-		-- stableLandingDistance for stableLandingChecks consecutive polls
-		-- (stableLandingAttempts is the cap). Only then is the position
-		-- persisted, for at least heistPersistTime seconds. Mini heists keep
-		-- the frame-spam persist instead.
+		-- Main-heist landing stabilizer. The position is checked every frame
+		-- after the one teleport; any correction is answered immediately by
+		-- re-running the method's frame hold. The landing is accepted only
+		-- after stableLandingHold seconds with no correction, then persisted
+		-- for at least heistPersistTime. stableLandingAttempts caps the
+		-- corrections and stableLandingTimeout caps the whole wait. Mini
+		-- heists keep the frame-spam persist instead.
 		stableLandingDistance = 8,
-		stableLandingChecks = 2,
+		stableLandingHold = 1.5,
 		stableLandingAttempts = 10,
+		stableLandingTimeout = 12,
 		heistPersistTime = 1,
 
 		-- Banking uses the same frame-spam method without SetTeam, so the
