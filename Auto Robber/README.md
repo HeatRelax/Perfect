@@ -98,14 +98,19 @@ Every heist's first teleport uses the landing method selected by
 Both implementations stay in `Core` (`teleporterSpamTeleport` and
 `respawnSpamTeleport`); switching is a one-line change to `teleportMethod`.
 After either method the server promotes the character back to Criminals within
-about two seconds. Main-heist travel then holds the landing for
-`movement.respawnLandingHold` (0.8s) and re-checks the position, re-spamming
-once if the server pulled the character back; if the correction still wins, it
-reports failure so the caller can fall back to normal travel. For main heists
-the method only runs when the bag is empty; `core:travel` banks any leftover
-loot first and falls back to the normal teleport if banking or the teleport
-fails. Mini heists do not turn their pickups in, so they use it on every
-teleport and pass `ignoreBag = true`; queued main-heist loot still blocks it.
+about two seconds. Mini heists then keep the frame-spam persist (they move
+constantly). Main-heist travel instead uses `core:stableLanding()`: one
+teleport, then if the server pulls the character back it teleports straight
+back, repeating until the position stays within `stableLandingDistance` (8) for
+`stableLandingChecks` (2) consecutive polls (capped by
+`stableLandingAttempts`, 10). Only then is the position persisted with the
+position lock for at least `heistPersistTime` (1s). If it never stabilizes, the
+call reports failure so the caller can fall back to normal travel. For main
+heists the method only runs when the bag is empty; `core:travel` banks any
+leftover loot first and falls back to the normal teleport if banking or the
+teleport fails. Mini heists do not turn their pickups in, so they use it on
+every teleport and pass `ignoreBag = true`; queued main-heist loot still blocks
+it.
 
 The collect/bank teleport is the same 50-frame position spam at
 `settings.finalCFrame` (2023, 26, 424), but without a team switch, so banking
@@ -254,8 +259,15 @@ Settings:
   position hold.
 - `movement.respawnSpamBuffer` (0.2s) — added to the ping for the deprecated
   RenderStepped hold.
-- `movement.respawnTeleportFrames` (50) — position writes in the post-landing
-  correction passes.
+- `movement.respawnTeleportFrames` (50) — position writes in the mini-heist
+  post-landing correction passes.
+- `movement.stableLandingDistance` (8) — max studs from the destination to
+  count as landed.
+- `movement.stableLandingChecks` (2) — consecutive in-range polls before a
+  main-heist landing is accepted.
+- `movement.stableLandingAttempts` (10) — re-teleport cap before giving up.
+- `movement.heistPersistTime` (1s) — minimum position-lock time after a stable
+  main-heist landing.
 - `movement.baseTeleportFrames` (50) — position writes per bank.
 - `miniHeists.respawnEveryTeleport` (true) — teleport on every mini-heist
   move. Set to `false` to use it only on the first move of a sweep.

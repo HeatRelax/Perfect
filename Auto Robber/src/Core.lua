@@ -1074,69 +1074,85 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 	-- correction instead of leaving the character at the spawn point.
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if root and (root.Position - position).Magnitude > 8 then
-		for _ = 1, 10 do
-			character = player.Character
-			root = character and character:FindFirstChild("HumanoidRootPart")
-			if root then
-				root.Position = position
-			end
-			task.wait()
-		end
-	end
-
-	character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	root = character and character:FindFirstChild("HumanoidRootPart")
 	if not character or not character.Parent or not humanoid
 		or humanoid.Health <= 0 or not root then
 		return false
 	end
 
-	-- The server can correct the landing while the promotion replicates.
-	-- Re-spam the destination after the promotion; if the correction still
-	-- wins, report failure so the caller can fall back to normal travel.
 	self:bindDeath()
 	if label then
 		self:setStep(label)
 	end
+
+	-- Mini heists move constantly, so they keep the frame-spam persist:
+	-- the destination is written every frame through the promotion.
+	if ignoreBag then
+		if (root.Position - position).Magnitude > 8 then
+			for _ = 1, 10 do
+				character = player.Character
+				root = character and character:FindFirstChild("HumanoidRootPart")
+				if root then
+					root.Position = position
+				end
+				task.wait()
+			end
+		end
+
+		-- The server can correct the landing while the promotion replicates.
+		-- Re-spam the destination after the promotion; if the correction still
+		-- wins, report failure so the caller can fall back to normal travel.
+		self:waitForCriminal()
+
+		character = player.Character
+		root = character and character:FindFirstChild("HumanoidRootPart")
+		if not character or not character.Parent or not root then
+			return false
+		end
+		if (root.Position - position).Magnitude > 8 then
+			for _ = 1, frames do
+				if self.stopped or self.state.aborted then
+					break
+				end
+				character = player.Character
+				root = character and character:FindFirstChild("HumanoidRootPart")
+				if root then
+					root.Position = position
+				end
+				task.wait()
+			end
+		end
+
+		if landingHold > 0 then
+			local holdDeadline = os.clock() + landingHold
+			while os.clock() < holdDeadline do
+				if self.stopped or self.state.aborted then
+					break
+				end
+				character = player.Character
+				root = character and character:FindFirstChild("HumanoidRootPart")
+				if root then
+					root.Position = position
+				end
+				task.wait()
+			end
+		end
+
+		task.wait(self.settings.movement.respawnSettle or 0.2)
+		character = player.Character
+		root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root or (root.Position - position).Magnitude > 8 then
+			return false
+		end
+		return true
+	end
+
+	-- Main heists: one teleport with the selected method, then teleport back
+	-- whenever the server pulls the character away. The position is only
+	-- persisted once it actually holds.
 	self:waitForCriminal()
-
-	character = player.Character
-	root = character and character:FindFirstChild("HumanoidRootPart")
-	if not character or not character.Parent or not root then
+	if not self:stableLanding(position, isLocked, landingHold) then
 		return false
-	end
-	if (root.Position - position).Magnitude > 8 then
-		for _ = 1, frames do
-			if self.stopped or self.state.aborted then
-				break
-			end
-			character = player.Character
-			root = character and character:FindFirstChild("HumanoidRootPart")
-			if root then
-				root.Position = position
-			end
-			task.wait()
-		end
-	end
-
-	-- Main-heist travel holds the landing briefly: the server can correct a
-	-- far respawn a few frames after the promotion, and the hold gives the
-	-- client's position writes time to win that race.
-	if landingHold > 0 then
-		local holdDeadline = os.clock() + landingHold
-		while os.clock() < holdDeadline do
-			if self.stopped or self.state.aborted then
-				break
-			end
-			character = player.Character
-			root = character and character:FindFirstChild("HumanoidRootPart")
-			if root then
-				root.Position = position
-			end
-			task.wait()
-		end
 	end
 
 	task.wait(self.settings.movement.respawnSettle or 0.2)
@@ -1146,6 +1162,49 @@ function Core:respawnTeleport(destination, label, isLocked, options)
 		return false
 	end
 	return true
+end
+
+-- Main-heist landing stabilizer. After the one teleport the server can pull
+-- the character back to the heist entrance; teleport straight back whenever
+-- that happens. Once the position holds for stableLandingChecks polls, persist
+-- it with the position lock so it cannot be pulled away again. Mini heists do
+-- not use this: they keep the frame-spam path in respawnTeleport.
+function Core:stableLanding(position, isLocked, persistTime)
+	local movement = self.settings.movement
+	local threshold = movement.stableLandingDistance or 8
+	local needed = math.max(1, math.floor(movement.stableLandingChecks or 2))
+	local attempts = math.max(1, math.floor(movement.stableLandingAttempts or 10))
+	local waitTime = math.max(self:getBaseWait(), 0.1)
+	local target = CFrame.new(position)
+
+	local stable = 0
+	for _ = 1, attempts do
+		if self.stopped or self.state.aborted or (isLocked and isLocked()) then
+			return false
+		end
+
+		local root = self:getRoot()
+		if not root then
+			return false
+		end
+
+		if (root.Position - position).Magnitude > threshold then
+			-- Pulled away: teleport back and give the server a round trip to
+			-- accept it before the next check.
+			stable = 0
+			root.CFrame = target
+		else
+			stable += 1
+			if stable >= needed then
+				local persist = math.max(tonumber(persistTime) or 0,
+					movement.heistPersistTime or 1)
+				self:enforcePosition(target, persist)
+				return true
+			end
+		end
+		task.wait(waitTime)
+	end
+	return false
 end
 
 function Core:getTeleportData()
