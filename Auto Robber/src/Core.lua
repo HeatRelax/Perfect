@@ -181,6 +181,7 @@ function Core.new(shared, performance, stats)
 		teleportError = nil,
 		reconnectLabel = "Reconnecting",
 		switchingTeam = false,
+		recovering = false,
 		hiding = false,
 		midHeist = false,
 		currentRobbery = nil,
@@ -1166,8 +1167,8 @@ end
 
 -- Main-heist landing stabilizer. After the one teleport the server can pull
 -- the character back to the heist entrance; the position is checked every
--- frame and any correction is answered immediately by re-running the frame
--- hold of the teleport method. The landing only counts as done once no
+-- frame and any correction is answered by re-running the teleport method
+-- (never a raw CFrame write). The landing only counts as done once no
 -- correction has happened for stableLandingHold seconds, and only then is the
 -- position persisted. Mini heists keep the frame-spam path in respawnTeleport.
 function Core:stableLanding(position, isLocked, persistTime)
@@ -1176,16 +1177,13 @@ function Core:stableLanding(position, isLocked, persistTime)
 	local holdTime = movement.stableLandingHold or 1.5
 	local attempts = math.max(1, math.floor(movement.stableLandingAttempts or 10))
 	local deadline = os.clock() + (movement.stableLandingTimeout or 12)
-	local holdDuration = self:getPing() + (movement.teleporterSpamBuffer or 0.2)
 	local target = CFrame.new(position)
 	local corrections = 0
 	local stableSince = os.clock()
 
-	local root = self:getRoot()
-	if not root then
+	if not self:getRoot() then
 		return false
 	end
-	root.CFrame = target
 
 	while os.clock() < deadline do
 		if self.stopped or self.state.aborted or (isLocked and isLocked()) then
@@ -1198,13 +1196,19 @@ function Core:stableLanding(position, isLocked, persistTime)
 		end
 
 		if (current.Position - position).Magnitude > threshold then
-			-- A correction landed. Answer it with the same per-frame hold the
-			-- teleport method uses, then restart the quiet window.
+			-- A correction landed. Answer it with the teleport method, which
+			-- is what the server accepts, then restart the quiet window.
 			corrections += 1
 			if corrections > attempts then
 				return false
 			end
-			if not self:spamCFrame(position, holdDuration, false) then
+			local ok
+			if (movement.teleportMethod or "teleporter") == "respawn" then
+				ok = self:respawnSpamTeleport(position)
+			else
+				ok = self:teleporterSpamTeleport(position)
+			end
+			if not ok then
 				return false
 			end
 			stableSince = os.clock()
@@ -2462,10 +2466,10 @@ function Core:enforcePosition(targetCFrame, duration)
 			return
 		end
 
-		-- Keep the character still, but only re-write the CFrame when it has
-		-- actually drifted and at a limited rate. Writing the same CFrame every
-		-- frame makes the server's anti-cheat rubber-band the character back,
-		-- which shows up as endless tpback pairs.
+		-- Keep the character still, but never answer a correction with a raw
+		-- CFrame write: the server rejects those and rubber-bands the
+		-- character back. Recover with the teleport method instead, one
+		-- recovery at a time.
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		if (root.Position - target.Position).Magnitude <= threshold then
@@ -2475,8 +2479,20 @@ function Core:enforcePosition(targetCFrame, duration)
 		if now - (self.positionLockLastWrite or 0) < interval then
 			return
 		end
+		if self.state.recovering then
+			return
+		end
 		self.positionLockLastWrite = now
-		character:PivotTo(target)
+		self.state.recovering = true
+		local position = target.Position
+		task.spawn(function()
+			if (movement.teleportMethod or "teleporter") == "respawn" then
+				self:respawnSpamTeleport(position)
+			else
+				self:teleporterSpamTeleport(position)
+			end
+			self.state.recovering = false
+		end)
 	end)
 end
 

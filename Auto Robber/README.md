@@ -100,13 +100,13 @@ After either method the server promotes the character back to Criminals within
 about two seconds. Mini heists then keep the frame-spam persist (they move
 constantly). Main-heist travel instead uses `core:stableLanding()`: one
 teleport, then the position is checked every frame; any correction (tpback) is
-answered immediately by re-running the method's per-frame hold, and the
-landing is only accepted after `stableLandingHold` (1.5s) with no correction
-(capped by `stableLandingAttempts`/`stableLandingTimeout`). Only then is the
-position persisted with the position lock for at least `heistPersistTime`
-(1s), and the event log notes `Landing stable after N correction(s)`. If it
-never stabilizes, the call reports failure so the caller can fall back to
-normal travel. For main heists the method only runs when the bag is empty;
+answered by re-running the teleport method itself, and the landing is only
+accepted after `stableLandingHold` (1.5s) with no correction (capped by
+`stableLandingAttempts`/`stableLandingTimeout`). Only then is the position
+persisted with the position lock for at least `heistPersistTime` (1s), and the
+event log notes `Landing stable after N correction(s)`. If it never
+stabilizes, the call reports failure so the caller can fall back to normal
+travel. For main heists the method only runs when the bag is empty;
 `core:travel` banks any leftover loot first and falls back to the normal
 teleport if banking or the teleport fails. Mini heists do not turn their
 pickups in, so they use it on every teleport and pass `ignoreBag = true`;
@@ -469,11 +469,11 @@ without a team switch. Every other teleport (vent, farm spots, fallback
 travel, mini-heist moves) still registers its target with
 `core:enforcePosition(targetCFrame)`. While the lock is active, a
 `RunService.Stepped` connection zeroes the root's linear and angular velocity
-every physics step, and re-writes the CFrame only when the character drifted
-more than `movement.positionLockThreshold` (4 studs), at most once per
-`movement.positionLockWriteInterval` (0.2s). Writing the same CFrame every
-frame makes the server's anti-cheat rubber-band the character back, which
-shows up as endless tpback pairs.
+every physics step. When the character is pulled more than
+`movement.positionLockThreshold` (4 studs) away, the lock does not write a raw
+CFrame back: it runs the teleport method to recover (one recovery at a time,
+at most once per `movement.positionLockWriteInterval`). Raw CFrame answers to a
+correction are what the server rejects and rubber-bands.
 
 The lock is timed rather than indefinite, so later movement and teleports are
 never blocked:
