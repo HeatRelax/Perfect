@@ -541,6 +541,16 @@ function Core:getHeistEarned()
 			watch.bagStart = 0
 			watch.earnedChangedAt = now
 			watch.lastProgressAt = now
+		elseif watch.bagStart and maxTarget > 0 and watch.bagStart >= maxTarget
+			and value >= maxTarget and not watch.bagReset
+			and (now - (watch.startedAt or now)) >= settleTime + 1 then
+			-- The baseline itself was taken at the maximum (stale HUD from the
+			-- previous, already banked heist). A bag still at the maximum after
+			-- a volley or two is this round's full payout.
+			watch.bagReset = true
+			watch.bagStart = 0
+			watch.earnedChangedAt = now
+			watch.lastProgressAt = now
 		end
 		if watch.bagStart == nil then
 			-- The bag was hidden when the baseline was taken. Its first
