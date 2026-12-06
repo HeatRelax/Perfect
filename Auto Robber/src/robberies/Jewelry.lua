@@ -444,6 +444,11 @@ local function farm(core, isLocked, options)
 
 		local elapsed = os.clock() - start
 		if farmLimit and elapsed >= farmLimit then
+			-- The bag may have filled on the last sweep; do not warn about a
+			-- round that is actually complete.
+			if core:hasCash(target) then
+				break
+			end
 			warn(string.format(
 				"Reached Jewelry farm limit (%ss) before hitting %s - collecting partial bag",
 				tostring(farmLimit),
